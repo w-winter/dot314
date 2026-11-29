@@ -8,7 +8,7 @@ const DEFAULT_PARENT_HINT_MAX_LENGTH = 200;
 
 export const SUBAGENT_BRIDGE_HINT_MARKER = "# Subagent bridge (extension hint)";
 export const CHILD_PARENT_HINT =
-  'intercom({ action: "send"|"ask", to: "@parent", ... }) reaches the orchestrating parent of this session. If you finish without calling subagent_done, send your final summary to @parent in that last turn.';
+  "If you finish without calling subagent_done, send your final summary to this parent in that last turn.";
 
 export interface ParentRegistryEntry {
   handle: string;
@@ -39,7 +39,7 @@ export interface ChildLink {
 
 export interface HintInputs {
   parentEntries?: ParentRegistryEntry[];
-  childParentAvailable?: boolean;
+  childParentSessionId?: string;
   parentHintMaxLength?: number;
   parentSupportsHandleResume?: boolean;
   parentSupportsHandleIntercom?: boolean;
@@ -320,7 +320,12 @@ export function buildHint(inputs: HintInputs): string | undefined {
     },
   );
   if (parentLine) lines.push(parentLine);
-  if (inputs.childParentAvailable) lines.push(CHILD_PARENT_HINT);
+  if (inputs.childParentSessionId) {
+    lines.push(
+      `intercom({ action: "send"|"ask", to: ${JSON.stringify(inputs.childParentSessionId)}, ... }) ` +
+      `reaches the orchestrating parent of this session. ${CHILD_PARENT_HINT}`,
+    );
+  }
   if (lines.length === 0) return undefined;
   return `${SUBAGENT_BRIDGE_HINT_MARKER}\n${lines.join("\n")}`;
 }

@@ -802,15 +802,14 @@ export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: Bri
   pi.on("before_agent_start", (event) => {
     const allToolNames = new Set(pi.getAllTools().map((tool) => tool.name));
     const childSessionFile = resolveCurrentChildSessionFile(state);
-    const childParentAvailable =
-      allToolNames.has("intercom") && !!childSessionFile && !!resolveParentTargetForChild(childSessionFile).target;
+    const childLink = allToolNames.has("intercom") && childSessionFile ? loadChildLink(childSessionFile) : null;
     const hintBlock = buildHint({
       parentEntries: allToolNames.has("subagent_resume") || allToolNames.has("intercom")
         ? state.registry?.entries ?? []
         : [],
       parentSupportsHandleResume: allToolNames.has("subagent_resume"),
       parentSupportsHandleIntercom: allToolNames.has("intercom"),
-      childParentAvailable,
+      childParentSessionId: childLink?.parent.sessionId,
     });
 
     if (!hintBlock) return;

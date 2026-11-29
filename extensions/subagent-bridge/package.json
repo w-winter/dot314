@@ -5,7 +5,7 @@
   "type": "module",
   "main": "index.ts",
   "scripts": {
-    "test": "node --test test/test.ts"
+    "test": "node --test test/*.test.ts test/test.ts"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
