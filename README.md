@@ -214,5 +214,5 @@ Standalone scripts and hooks (not part of the Pi package). See [scripts/README.m
 | | Script | Description |
 |---|---|---|
 | ● | [`agy-grounded-compaction/`](scripts/agy-grounded-compaction/) | Antigravity CLI `PreInvocation` hook that runs `grounded-compaction` through `pi` and injects the summary plus deduplicated verbatim user messages after native compaction |
-| ● | [`agy-session-ask/`](scripts/agy-session-ask/) | CLI (`lineage` and `ask`) for querying Antigravity CLI transcripts and stitched parent-fork history through `pi` |
+| ● | [`agy-session-ask/`](scripts/agy-session-ask/) | CLI (`lineage` and `ask`) for querying Antigravity CLI transcripts (with stitched parent-fork history) and Pi session files through `pi` |
 | ● | [`pi-package-prepack.mjs`](scripts/pi-package-prepack.mjs) | Prepack helper for standalone npm packages under `packages/` that copies extension sources and blocks accidental packaging of local JSON configs |

@@ -33,6 +33,7 @@
     "copy": [
       { "from": "../../extensions/session-ask/index.ts", "to": "extensions/session-ask/index.ts" },
       { "from": "../../extensions/session-ask/pcc-code-mode-bridge.ts", "to": "extensions/session-ask/pcc-code-mode-bridge.ts" },
+      { "from": "../../extensions/session-ask/session-transcript.mts", "to": "extensions/session-ask/session-transcript.mts" },
       { "from": "../../extensions/session-ask/config.json.example", "to": "extensions/session-ask/config.json.example" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]

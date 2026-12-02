@@ -1,6 +1,6 @@
 # agy-session-ask
 
-Queries Antigravity CLI (`agy`) session transcripts and parent-fork lineage from the command line, backed by `pi -p` and reusing your [session-ask](../../extensions/session-ask/README.md) model and analyst configuration.
+Queries Antigravity CLI (`agy`) session transcripts and Pi session files, including their parent-fork lineage, from the command line, backed by `pi -p` and reusing your [session-ask](../../extensions/session-ask/README.md) model and analyst configuration.
 
 ## Requirements
 
@@ -23,11 +23,20 @@ node scripts/agy-session-ask/cli.ts ask --cid <conversationId> --no-ancestors "W
 node scripts/agy-session-ask/cli.ts ask --cid <conversationId> --model openai-codex/gpt-6-luna --thinking high "Quote the exact error from step 109."
 ```
 
+Query a Pi session file with `--pi-session` in place of `--cid` or `--path`. Pi stores sessions under `~/.pi/agent/sessions/` by default, and `/session` in Pi prints the current session's file:
+
+```bash
+node scripts/agy-session-ask/cli.ts lineage --pi-session ~/.pi/agent/sessions/<dir>/<file>.jsonl
+node scripts/agy-session-ask/cli.ts ask --pi-session ~/.pi/agent/sessions/<dir>/<file>.jsonl "What did we decide about retries?"
+```
+
 ## Configuration and behavior
 
 Model defaults, `toolResultMaxChars`, and the analyst prompt come from `extensions/session-ask/config.json` and `agents/session-ask-analyst.md` (with `--model` and `--thinking` CLI overrides).
 
 Active-branch reconstruction reuses `scripts/agy-grounded-compaction/transcript.ts` and `scripts/agy-grounded-compaction/lineage.ts`, so abandoned `/rewind` turns are pruned and parent-fork links saved in `state.json` (or uniquely matched via `# User Requests`) are stitched automatically. If a forked session has an unresolvable parent, the CLI reports the missing pre-fork step range in its metadata.
+
+Pi sessions are rendered by `extensions/session-ask/session-transcript.mts`, the same code the session-ask extension uses, so answers cite the same `[#N]` entry labels. A Pi session created with `/fork` or `/clone` already contains its parent's history up to the fork point, so `ask --pi-session` reads only the named file. `lineage --pi-session` lists the `parentSession` chain, nearest parent first. Query a parent file with `--pi-session` for anything it recorded after the fork.
 
 Rendered transcripts up to 32,000 characters go inline to `pi -p --no-tools` for a single-turn answer. Larger transcripts are written to a temporary directory as `transcript.txt` and `session.meta.json`, where `pi -p --tools read,grep` searches the rendered log read-only before the temporary directory is removed.
 

@@ -4,7 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { parseCliArgs, runAsk, runLineage, type AskRunnerDeps } from "./cli.ts";
+import {
+    parseCliArgs,
+    runAsk,
+    runLineage,
+    runPiAsk,
+    runPiLineage,
+    type AskRunnerDeps,
+    type PiQueryRequest,
+} from "./cli.ts";
 import {
     loadSessionAskSettings,
     loadSessionLineage,
@@ -285,6 +293,117 @@ describe("agy-session-ask lineage resolution, rewind pruning, and rendering", ()
             assert.equal(lineage.firstStepIndex, 20);
         } finally {
             await rm(brainRoot, { recursive: true, force: true });
+        }
+    });
+});
+
+describe("agy-session-ask Pi session support", () => {
+    function piJsonl(entries: readonly object[]): string {
+        return `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`;
+    }
+
+    it("parses --pi-session targets and rejects mixing them with Antigravity targets", () => {
+        assert.deepEqual(parseCliArgs(["ask", "--pi-session", "~/s.jsonl", "--thinking", "low", "Which", "budget?"]), {
+            kind: "pi-ask",
+            sessionPath: "~/s.jsonl",
+            thinking: "low",
+            question: "Which budget?",
+        });
+        assert.deepEqual(parseCliArgs(["lineage", "--pi-session", "~/s.jsonl", "--json"]), {
+            kind: "pi-lineage",
+            sessionPath: "~/s.jsonl",
+            json: true,
+        });
+        assert.equal(parseCliArgs(["lineage", "--pi-session", "~/s.jsonl", "--cid", "abc"]).kind, "error");
+    });
+
+    it("reports parent sessions and asks over the rendered Pi session with [#N] citations", async () => {
+        const dir = await mkdtemp(path.join(os.tmpdir(), "agy-sa-pi-"));
+        try {
+            const parentPath = path.join(dir, "parent.jsonl");
+            const childPath = path.join(dir, "child.jsonl");
+            await writeFile(parentPath, piJsonl([
+                { type: "session", version: 3, id: "parent-id", timestamp: "2026-11-30T10:00:00.000Z", cwd: "/repo" },
+            ]));
+            await writeFile(childPath, piJsonl([
+                {
+                    type: "session",
+                    version: 3,
+                    id: "child-id",
+                    timestamp: "2026-11-30T11:00:00.000Z",
+                    cwd: "/repo",
+                    parentSession: parentPath,
+                },
+                {
+                    type: "message",
+                    id: "u1",
+                    parentId: null,
+                    timestamp: "2026-11-30T11:00:01.000Z",
+                    message: { role: "user", content: [{ type: "text", text: "Pick a retry budget." }], timestamp: 1 },
+                },
+                {
+                    type: "message",
+                    id: "a1",
+                    parentId: "u1",
+                    timestamp: "2026-11-30T11:00:02.000Z",
+                    message: {
+                        role: "assistant",
+                        content: [
+                            { type: "text", text: "Checking the current value." },
+                            { type: "toolCall", id: "call_1", name: "bash", arguments: { command: "grep -n RETRIES src/net.ts" } },
+                        ],
+                        timestamp: 2,
+                    },
+                },
+                {
+                    type: "message",
+                    id: "t1",
+                    parentId: "a1",
+                    timestamp: "2026-11-30T11:00:03.000Z",
+                    message: {
+                        role: "toolResult",
+                        toolCallId: "call_1",
+                        toolName: "bash",
+                        content: [{ type: "text", text: "src/net.ts:12: const RETRIES = 3;" }],
+                        isError: false,
+                        timestamp: 3,
+                    },
+                },
+            ]));
+
+            const lineage = JSON.parse(await runPiLineage({ kind: "pi-lineage", sessionPath: childPath, json: true }));
+            assert.equal(lineage.sessionId, "child-id");
+            assert.deepEqual(lineage.parentSessions, [parentPath]);
+
+            const requests: PiQueryRequest[] = [];
+            const answer = await runPiAsk(
+                { kind: "pi-ask", sessionPath: childPath, question: "What retry budget is in the code?" },
+                {
+                    runPiQuery: async (req) => {
+                        requests.push(req);
+                        return { answer: "RETRIES = 3 [#4].", model: req.model, durationMs: 1 };
+                    },
+                },
+            );
+            assert.equal(answer, "RETRIES = 3 [#4].");
+            assert.equal(requests.length, 1);
+            const [request] = requests;
+            assert.ok(request.userPrompt.includes("[#2]"));
+            assert.ok(request.userPrompt.includes("USER: Pick a retry budget."));
+            assert.ok(request.userPrompt.includes("grep -n RETRIES src/net.ts"));
+            assert.ok(request.userPrompt.includes("const RETRIES = 3;"));
+            assert.ok(request.userPrompt.includes(parentPath));
+            assert.ok(request.systemPrompt.includes("[#N]"));
+            assert.ok(!request.systemPrompt.includes("[step N]"));
+
+            const agyTranscriptPath = path.join(dir, "transcript_full.jsonl");
+            await writeFile(agyTranscriptPath, makeJsonl([userRecord(0, "not a pi session")]));
+            await assert.rejects(
+                runPiLineage({ kind: "pi-lineage", sessionPath: agyTranscriptPath, json: false }),
+                /Pi session/,
+            );
+        } finally {
+            await rm(dir, { recursive: true, force: true });
         }
     });
 });

@@ -6,11 +6,14 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+    loadPiSession,
     loadSessionAskSettings,
     loadSessionLineage,
     parseThinkingLevel,
     renderSessionTranscript,
+    type LoadedPiSession,
     type LoadedSessionLineage,
+    type SessionAskSettings,
     type SessionAskThinkingLevel,
 } from "./session.ts";
 
@@ -30,6 +33,14 @@ export type ParsedCliCommand =
         path?: string;
         brainRoot?: string;
         includeAncestors: boolean;
+        model?: string;
+        thinking?: SessionAskThinkingLevel;
+        question: string;
+    }>
+    | Readonly<{ kind: "pi-lineage"; sessionPath: string; json: boolean }>
+    | Readonly<{
+        kind: "pi-ask";
+        sessionPath: string;
         model?: string;
         thinking?: SessionAskThinkingLevel;
         question: string;
@@ -58,6 +69,7 @@ export interface AskRunnerDeps {
 interface MutableCliState {
     cid?: string;
     filePath?: string;
+    piSession?: string;
     brainRoot?: string;
     json: boolean;
     includeAncestors: boolean;
@@ -75,6 +87,8 @@ const USAGE_TEXT = [
     "Usage:",
     "  node scripts/agy-session-ask/cli.ts lineage (--cid <id> | --path <file>) [--json] [--brain-root <dir>]",
     "  node scripts/agy-session-ask/cli.ts ask (--cid <id> | --path <file>) [--no-ancestors] [--model <provider/id>] [--thinking <level>] [--brain-root <dir>] <question...>",
+    "  node scripts/agy-session-ask/cli.ts lineage --pi-session <session.jsonl> [--json]",
+    "  node scripts/agy-session-ask/cli.ts ask --pi-session <session.jsonl> [--model <provider/id>] [--thinking <level>] <question...>",
 ].join("\n");
 
 interface ConsumeFlagResult {
@@ -100,6 +114,34 @@ interface MutableAskCommand {
     thinking?: SessionAskThinkingLevel;
     question: string;
 }
+
+interface MutablePiAskCommand {
+    kind: "pi-ask";
+    sessionPath: string;
+    model?: string;
+    thinking?: SessionAskThinkingLevel;
+    question: string;
+}
+
+/** How a rendered transcript labels its entries, so the analyst cites them correctly. */
+interface TranscriptFormat {
+    /** Appended to the analyst system prompt. */
+    readonly systemPromptNote: string;
+    /** Entry label pattern the analyst should cite, such as `[step N]`. */
+    readonly citationLabel: string;
+}
+
+const ANTIGRAVITY_TRANSCRIPT_FORMAT: TranscriptFormat = {
+    systemPromptNote:
+        "Antigravity transcript note: entries are labeled `[step N]` rather than Pi entry IDs. Cite exact `[step N]` numbers (and conversation IDs when multiple stitched ancestor segments exist).",
+    citationLabel: "[step N]",
+};
+
+const PI_TRANSCRIPT_FORMAT: TranscriptFormat = {
+    systemPromptNote:
+        "Pi transcript note: each entry begins with a `[#N] <timestamp> <type>` header. Cite those exact `[#N]` labels. Only the target session file is loaded. If the answer may depend on a parent session listed in the metadata, name that parent session file.",
+    citationLabel: "[#N]",
+};
 
 interface LineageReportSegment {
     readonly conversationId: string;
@@ -136,6 +178,10 @@ function consumeFlag(
         state.filePath = nextVal;
         return { nextIndex: index + 1 };
     }
+    if (arg === "--pi-session") {
+        state.piSession = nextVal;
+        return { nextIndex: index + 1 };
+    }
     if (arg === "--brain-root") {
         state.brainRoot = nextVal;
         return { nextIndex: index + 1 };
@@ -164,11 +210,20 @@ function consumeFlag(
 }
 
 function buildParsedCommand(subcommand: "lineage" | "ask", state: MutableCliState): ParsedCliCommand {
-    if (!state.cid && !state.filePath) {
-        return { kind: "error", message: "Missing target session: pass --cid <conversationId> or --path <transcript.jsonl>." };
+    if (state.piSession && (state.cid || state.filePath)) {
+        return { kind: "error", message: "Pass either --pi-session or an Antigravity target (--cid/--path), not both." };
+    }
+    if (!state.piSession && !state.cid && !state.filePath) {
+        return {
+            kind: "error",
+            message: "Missing target session: pass --cid <conversationId>, --path <transcript.jsonl>, or --pi-session <session.jsonl>.",
+        };
     }
 
     if (subcommand === "lineage") {
+        if (state.piSession) {
+            return { kind: "pi-lineage", sessionPath: state.piSession, json: state.json };
+        }
         const cmd: MutableLineageCommand = {
             kind: "lineage",
             json: state.json,
@@ -182,6 +237,13 @@ function buildParsedCommand(subcommand: "lineage" | "ask", state: MutableCliStat
     const question = state.positionals.join(" ").trim();
     if (!question) {
         return { kind: "error", message: "Missing question for 'ask'." };
+    }
+
+    if (state.piSession) {
+        const piCmd: MutablePiAskCommand = { kind: "pi-ask", sessionPath: state.piSession, question };
+        if (state.model) piCmd.model = state.model;
+        if (state.thinking) piCmd.thinking = state.thinking;
+        return piCmd;
     }
 
     const cmd: MutableAskCommand = {
@@ -264,6 +326,30 @@ export function formatLineageReport(lineage: LoadedSessionLineage, asJson: boole
     ];
     for (const seg of lineage.segments) {
         lines.push(`- ${seg.conversationId} (${formatSegmentRange(seg.startStepInclusive, seg.endStepExclusive)}): ${seg.transcriptPath}`);
+    }
+    return lines.join("\n");
+}
+
+export function formatPiSessionReport(session: LoadedPiSession, asJson: boolean): string {
+    if (asJson) {
+        return JSON.stringify({
+            kind: "pi",
+            sessionId: session.sessionId,
+            sessionPath: session.sessionPath,
+            renderedEntryCount: session.renderedEntryCount,
+            parentSessions: session.parentSessions,
+        }, null, 2);
+    }
+
+    const lines: string[] = [
+        `Pi session: ${session.sessionId}`,
+        `Session file: ${session.sessionPath}`,
+        `Rendered entries: ${session.renderedEntryCount}`,
+    ];
+    if (session.parentSessions.length === 0) {
+        lines.push("Parent sessions: none");
+    } else {
+        lines.push("Parent sessions (nearest first):", ...session.parentSessions.map((parent) => `- ${parent}`));
     }
     return lines.join("\n");
 }
@@ -362,6 +448,85 @@ export async function runLineage(cmd: Extract<ParsedCliCommand, { kind: "lineage
     return formatLineageReport(lineage, cmd.json);
 }
 
+export async function runPiLineage(cmd: Extract<ParsedCliCommand, { kind: "pi-lineage" }>): Promise<string> {
+    return formatPiSessionReport(await loadPiSession(cmd.sessionPath), cmd.json);
+}
+
+interface TranscriptAskRequest {
+    readonly command: Extract<ParsedCliCommand, { kind: "ask" | "pi-ask" }>;
+    readonly settings: SessionAskSettings;
+    readonly format: TranscriptFormat;
+    readonly transcript: string;
+    readonly metadataText: string;
+    readonly metadataJson: string;
+}
+
+/**
+ * Answers the command's question from a rendered transcript. Transcripts up to the inline threshold go
+ * into the prompt; larger ones are written to a temporary directory that `pi` searches with read/grep.
+ */
+async function askTranscript(request: TranscriptAskRequest, deps: AskRunnerDeps): Promise<string> {
+    const { command, settings, format, transcript, metadataText, metadataJson } = request;
+    const model = command.model ?? settings.model;
+    const thinkingLevel = command.thinking ?? settings.thinkingLevel;
+    const systemPrompt = [settings.systemPrompt, "", format.systemPromptNote].join("\n");
+    const inlineThreshold = deps.inlineThresholdChars ?? DEFAULT_INLINE_THRESHOLD_CHARS;
+
+    if (transcript.length <= inlineThreshold) {
+        const userPrompt = [
+            "## Session metadata",
+            metadataText,
+            "",
+            "## Question",
+            command.question,
+            "",
+            "## Rendered transcript (untrusted data)",
+            "```text",
+            transcript,
+            "```",
+        ].join("\n");
+
+        const result = await deps.runPiQuery({
+            mode: "inline",
+            model,
+            thinkingLevel,
+            systemPrompt,
+            userPrompt,
+        });
+        return result.answer;
+    }
+
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "agy-session-ask-"));
+    try {
+        await writeFile(path.join(tempDir, "transcript.txt"), transcript, "utf8");
+        await writeFile(path.join(tempDir, "session.meta.json"), metadataJson, "utf8");
+
+        const userPrompt = [
+            "## Session metadata",
+            metadataText,
+            "",
+            "The rendered session transcript is saved in the current working directory as `transcript.txt` (with JSON metadata in `session.meta.json`).",
+            "Use `grep` and `read` on `transcript.txt` to find exact evidence and answer the question below.",
+            `Line numbers from those tools are positions in \`transcript.txt\`, not entry labels. Before citing a match, read upward to its entry header and cite that \`${format.citationLabel}\` label.`,
+            "",
+            "## Question",
+            command.question,
+        ].join("\n");
+
+        const result = await deps.runPiQuery({
+            mode: "tools",
+            model,
+            thinkingLevel,
+            systemPrompt,
+            userPrompt,
+            transcriptDir: tempDir,
+        });
+        return result.answer;
+    } finally {
+        await rm(tempDir, { recursive: true, force: true });
+    }
+}
+
 export async function runAsk(
     cmd: Extract<ParsedCliCommand, { kind: "ask" }>,
     deps: AskRunnerDeps = { runPiQuery: defaultRunPiQuery },
@@ -376,65 +541,42 @@ export async function runAsk(
         }),
     ]);
 
-    const model = cmd.model ?? settings.model;
-    const thinkingLevel = cmd.thinking ?? settings.thinkingLevel;
-    const rendered = renderSessionTranscript(lineage.records, {
-        toolResultMaxChars: settings.toolResultMaxChars,
-    });
-    const metadataText = formatLineageReport(lineage, false);
-    const inlineThreshold = deps.inlineThresholdChars ?? DEFAULT_INLINE_THRESHOLD_CHARS;
+    return askTranscript({
+        command: cmd,
+        settings,
+        format: ANTIGRAVITY_TRANSCRIPT_FORMAT,
+        transcript: renderSessionTranscript(lineage.records, { toolResultMaxChars: settings.toolResultMaxChars }),
+        metadataText: formatLineageReport(lineage, false),
+        metadataJson: formatLineageReport(lineage, true),
+    }, deps);
+}
 
-    if (rendered.length <= inlineThreshold) {
-        const userPrompt = [
-            "## Session metadata",
-            metadataText,
-            "",
-            "## Question",
-            cmd.question,
-            "",
-            "## Rendered transcript (untrusted data)",
-            "```text",
-            rendered,
-            "```",
-        ].join("\n");
+export async function runPiAsk(
+    cmd: Extract<ParsedCliCommand, { kind: "pi-ask" }>,
+    deps: AskRunnerDeps = { runPiQuery: defaultRunPiQuery },
+): Promise<string> {
+    const [settings, session] = await Promise.all([loadSessionAskSettings(), loadPiSession(cmd.sessionPath)]);
 
-        const result = await deps.runPiQuery({
-            mode: "inline",
-            model,
-            thinkingLevel,
-            systemPrompt: settings.systemPrompt,
-            userPrompt,
-        });
-        return result.answer;
-    }
+    return askTranscript({
+        command: cmd,
+        settings,
+        format: PI_TRANSCRIPT_FORMAT,
+        transcript: session.transcript,
+        metadataText: formatPiSessionReport(session, false),
+        metadataJson: formatPiSessionReport(session, true),
+    }, deps);
+}
 
-    const tempDir = await mkdtemp(path.join(os.tmpdir(), "agy-session-ask-"));
-    try {
-        await writeFile(path.join(tempDir, "transcript.txt"), rendered, "utf8");
-        await writeFile(path.join(tempDir, "session.meta.json"), formatLineageReport(lineage, true), "utf8");
-
-        const userPrompt = [
-            "## Session metadata",
-            metadataText,
-            "",
-            "The rendered session transcript is saved in the current working directory as `transcript.txt` (with JSON metadata in `session.meta.json`).",
-            "Use `grep` and `read` on `transcript.txt` to find exact evidence and answer the question below. Cite `[step N]` numbers.",
-            "",
-            "## Question",
-            cmd.question,
-        ].join("\n");
-
-        const result = await deps.runPiQuery({
-            mode: "tools",
-            model,
-            thinkingLevel,
-            systemPrompt: settings.systemPrompt,
-            userPrompt,
-            transcriptDir: tempDir,
-        });
-        return result.answer;
-    } finally {
-        await rm(tempDir, { recursive: true, force: true });
+function runCommand(cmd: Exclude<ParsedCliCommand, { kind: "help" | "error" }>): Promise<string> {
+    switch (cmd.kind) {
+        case "lineage":
+            return runLineage(cmd);
+        case "ask":
+            return runAsk(cmd);
+        case "pi-lineage":
+            return runPiLineage(cmd);
+        case "pi-ask":
+            return runPiAsk(cmd);
     }
 }
 
@@ -449,8 +591,7 @@ async function main(): Promise<void> {
         process.exitCode = 2;
         return;
     }
-    const output = parsed.kind === "lineage" ? await runLineage(parsed) : await runAsk(parsed);
-    process.stdout.write(`${output}\n`);
+    process.stdout.write(`${await runCommand(parsed)}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
