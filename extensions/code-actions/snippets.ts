@@ -211,7 +211,6 @@ export function extractSnippets(
 			if (currentCommandLines.length > 0) {
 				flushPromptSnippet();
 				currentCommandLines = [];
-				currentStartIndex = null;
 			}
 			continue;
 		}
@@ -233,7 +232,6 @@ export function extractSnippets(
 		if (currentCommandLines.length > 0) {
 			flushPromptSnippet();
 			currentCommandLines = [];
-			currentStartIndex = null;
 		}
 	}
 
