@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,14 +14,16 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-async function createSession(dir: string, sessionId: string, toolNames: string[]) {
+import { getParentRegistryPath, loadParentRegistry } from "../state.ts";
+
+async function createSession(dir: string, sessionId: string, toolNames: string[], sessionDir = dir) {
   const sessionFile = join(dir, `${sessionId}.jsonl`);
   writeFileSync(sessionFile, `${JSON.stringify({ type: "session", version: 3, id: sessionId })}\n`);
   const ctx = {
     cwd: dir,
     sessionManager: {
       getSessionId: () => sessionId,
-      getSessionDir: () => dir,
+      getSessionDir: () => sessionDir,
       getSessionFile: () => sessionFile,
     },
   };
@@ -110,4 +113,56 @@ test("child guidance addresses the current parent by ID through launch and resum
     details: { status: "started", sessionPath: child.sessionFile, name: "Worker" },
   });
   await checkParent(nextParentId);
+});
+
+test("resumed sessions keep child handles beside their session file", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "subagent-session-directory-"));
+  t.after(() => { execFileSync("trash", [dir]); });
+  const parentId = "parent";
+  const parent = await createSession(dir, parentId, ["subagent"]);
+  const worker = await createSession(dir, "worker", []);
+  await parent.emit({ type: "session_start", reason: "startup" });
+  await parent.emit({
+    type: "tool_result",
+    toolName: "subagent",
+    toolCallId: "launch-worker",
+    input: { name: "Worker" },
+    content: [],
+    isError: false,
+    details: { status: "started", sessionFile: worker.sessionFile, name: "Worker" },
+  });
+
+  const newSessionDir = join(dir, "new-sessions");
+  const resumed = await createSession(dir, parentId, ["subagent", "subagent_resume", "intercom"], newSessionDir);
+  await resumed.emit({ type: "session_start", reason: "startup" });
+  await resumed.emit({ type: "turn_start", turnIndex: 0, timestamp: Date.now() });
+  const resume = {
+    type: "tool_call",
+    toolName: "subagent_resume",
+    toolCallId: "resume-worker",
+    input: { sessionPath: "worker", name: "Resume" },
+  } satisfies ToolCallEvent;
+  await resumed.emit(resume);
+  assert.equal(resume.input.sessionPath, worker.sessionFile);
+  const message = {
+    type: "tool_call",
+    toolName: "intercom",
+    toolCallId: "message-worker",
+    input: { action: "send", to: "@worker", message: "Continue" },
+  } satisfies ToolCallEvent;
+  await resumed.emit(message);
+  assert.equal(message.input.to, "subagent-chat-worker");
+
+  const scout = await createSession(dir, "scout", []);
+  await resumed.emit({
+    type: "tool_result",
+    toolName: "subagent",
+    toolCallId: "launch-scout",
+    input: { name: "Scout" },
+    content: [],
+    isError: false,
+    details: { status: "started", sessionFile: scout.sessionFile, name: "Scout" },
+  });
+  const registry = loadParentRegistry(getParentRegistryPath(dir, parentId));
+  assert.deepEqual(registry?.entries.map((entry) => entry.handle), ["worker", "scout"]);
 });

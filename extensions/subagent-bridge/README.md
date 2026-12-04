@@ -60,7 +60,7 @@ Disable it in `config.json` if you want purely explicit reporting:
 
 ## State files
 
-- `<sessionDir>/subagent-bridge/<parentSessionId>/registry.json` — handle map for one orchestrator session
+- `subagent-bridge/<parentSessionId>/registry.json`, relative to the parent session file's directory: handle map for one orchestrator session
 - `<childSessionFile>.subagent-bridge.json`: a child's current parent binding
 
 Both regenerate on the next successful launch or resume, so deleting them is safe.

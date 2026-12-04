@@ -186,7 +186,10 @@ function refreshRuntimeState(
     state.currentModel = ctx.model.id;
   }
   state.sessionStartedAt ??= Date.now();
-  state.registryPath = getParentRegistryPath(state.currentSessionDir, state.currentSessionId);
+  state.registryPath = getParentRegistryPath(
+    state.currentSessionFile ? dirname(state.currentSessionFile) : state.currentSessionDir,
+    state.currentSessionId,
+  );
 
   const loadedRegistry = loadParentRegistry(state.registryPath);
   state.registry = loadedRegistry?.parentSessionId === state.currentSessionId ? loadedRegistry : null;

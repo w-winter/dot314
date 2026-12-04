@@ -206,7 +206,7 @@
   - `intercom({ to: "@idle-worker", ... })` (parent side) — handle is rewritten to the child's current intercom target, so the orchestrator can steer a running child with the same vocabulary used for resume
   - `intercom({ to: "@parent", ... })` (child side) — rewritten to the current orchestrator's intercom target; lighter alternative to `caller_ping` for clarification questions since the child keeps running while it waits for a reply
   - Handles derive from the display name with deterministic collision suffixing (`-2`, `-3`, ...) and are parent-local; the list is regenerated each turn from what this session has actually launched or resumed (not from agent definitions on disk)
-  - Minimal factual `before_agent_start` hint surfaces only the affordances actually available; sidecar state lives at `<sessionDir>/subagent-bridge/<parentSessionId>/registry.json` (parent) and `<childSessionFile>.subagent-bridge.json` (child)
+  - The `before_agent_start` hint lists available handles and parent messaging details. Parent registries are stored under `subagent-bridge/<parentSessionId>/registry.json` relative to the parent session file's directory, and child bindings use `<childSessionFile>.subagent-bridge.json`
 
 - ◐ [`editor-enhancements/`](editor-enhancements/) ([README](./editor-enhancements/README.md))
   - Composite editor extension that makes multiple `setEditorComponent()`-based UX tweaks simultaneously compatible
