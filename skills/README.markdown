@@ -1,5 +1,9 @@
 # Skills
 
+- ● [`gemini-orca/`](gemini-orca/)
+  - Consult Gemini on plans, reviews, investigations, or rephrasing, or delegate coding in an interactive Antigravity CLI (`agy`) tab in Orca. Files under `prompt-exports/` hold long prompts and results. The skill covers waiting for completion and resuming conversations by ID. Invoke with `/skill:gemini-orca`.
+  - **Requires:** Orca, an authenticated Antigravity CLI (`agy`), `jq`, and `AGY_CLI_AUTO_COMPACT_OVERRIDE` set to the desired compaction threshold in Gemini tokens.
+
 - ● [`rp/`](rp/)
   - Guidance for agents that work in [RepoPrompt](https://repoprompt.com/docs) through the `rp` tool. Once the skill is loaded, the agent uses `rp` instead of shell or built-in file tools to read, search and edit repository files. It covers binding to the right RepoPrompt window and tab, checking that the target repository is one of the workspace's root folders before touching it, keeping unrelated repositories in separate workspaces, picking the RepoPrompt tool for each task, running independent read-only calls in parallel, and using RepoPrompt's Agent Mode, Context Builder and Oracle.
   - **Requires:** the RepoPrompt macOS app and the [`repoprompt-mcp`](../extensions/repoprompt-mcp/) extension, which provides the `rp` tool

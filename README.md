@@ -202,6 +202,7 @@ The Pi package does not export skills.  See [skills/README.markdown](skills/READ
 
 | | Skill | Notes |
 |---|---|---|
+| ● | [`gemini-orca/`](skills/gemini-orca/) | Consult Gemini or delegate coding through Orca and the Antigravity CLI (`agy`) |
 | ● | `prose-review/` | |
 | ● | `rp/` |  |
 | ● | `rp-deep-build/` | Requires [pi-codex-goal](https://github.com/fitchmultz/pi-codex-goal) |
