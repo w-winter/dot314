@@ -2,7 +2,7 @@
 
 A Pi extension that gives spawned subagents short, stable handles usable with `subagent_resume` and `intercom`, so the orchestrator can address them without passing full `.jsonl` paths or session UUIDs. Each child receives its current parent's session ID for messaging over intercom.
 
-Requires `pi-interactive-subagents` and `pi-intercom`.
+Requires [`pi-interactive-subagents`](https://github.com/w-winter/pi-interactive-subagents) and `pi-intercom`.
 
 ## Usage
 

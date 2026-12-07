@@ -201,7 +201,7 @@
   - Renders `SKILL.template.md` with Nunjucks for explicit skill invocations; `{% skill %}` recursively renders another skill body in the shared invocation context, while the final prompt keeps one root `<skill>` envelope and one root reference base
 
 - ● [`subagent-bridge/`](subagent-bridge/) ([README](./subagent-bridge/README.md))
-  - Gives subagents spawned or resumed in the current orchestrator short, stable handles usable with `subagent_resume` and `intercom` in place of `.jsonl` paths or session UUIDs; requires `pi-interactive-subagents` and `pi-intercom`
+  - Gives subagents spawned or resumed in the current orchestrator short, stable handles usable with `subagent_resume` and `intercom` in place of `.jsonl` paths or session UUIDs; requires [`pi-interactive-subagents`](https://github.com/w-winter/pi-interactive-subagents) and `pi-intercom`
   - `subagent_resume({ sessionPath: "idle-worker" })` — handle is rewritten to the child's real session file path before upstream validation
   - `intercom({ to: "@idle-worker", ... })` (parent side) — handle is rewritten to the child's current intercom target, so the orchestrator can steer a running child with the same vocabulary used for resume
   - `intercom({ to: "@parent", ... })` (child side) — rewritten to the current orchestrator's intercom target; lighter alternative to `caller_ping` for clarification questions since the child keeps running while it waits for a reply

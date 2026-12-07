@@ -159,6 +159,15 @@ These extensions are tracked in the repository but not exported by the Pi packag
 | ○ | `titlebar-spinner.ts` |
 | ○ | `todos.ts` |
 
+### Maintained forks
+
+The original authors of these extensions have stopped developing them, so I maintain them as forks in their own repositories. Install them separately from the Pi package, and remove the upstream version first, because both register the same tools.
+
+| | Extension | Description | Install |
+|---|---|---|---|
+| ◐ | [pi-interactive-subagents](https://github.com/w-winter/pi-interactive-subagents) (upstream: [HazAT](https://github.com/HazAT/pi-interactive-subagents)) | Spawn, orchestrate, and manage async subagent sessions in multiplexer panes while the main agent keeps working. Adds Orca support, conversation profiles, file attachments, recovery of subagent runs after the parent restarts, and reports of child sessions blocked on a dialog | `pi install git:github.com/w-winter/pi-interactive-subagents` |
+| ◐ | [pi-tool-display](https://github.com/w-winter/pi-tool-display) (upstream: [MasuRii](https://github.com/MasuRii/pi-tool-display)) | Compact tool call rendering with diff visualization. Adds compact native codemode output, bash commands shown on one row, and an aggregate layout that folds each run's tool calls into one summary | `pi install git:github.com/w-winter/pi-tool-display` |
+
 ### Other recommended extensions
 
 These other extensions have also improved my QoL in Pi, so I recommend checking them out.
@@ -172,7 +181,6 @@ These other extensions have also improved my QoL in Pi, so I recommend checking 
 | [pi-codex-goal](https://github.com/fitchmultz/pi-codex-goal) (fitchmultz) | Codex-style `/goal` tracking with model-callable goal tools, token and time accounting, and automatic continuation until the goal is complete | `pi install npm:pi-codex-goal` |
 | [pi-computer-use](https://github.com/injaneity/pi-computer-use) (injaneity) | Desktop app observation and interaction tools for macOS, Windows, and Linux | `pi install npm:@injaneity/pi-computer-use` |
 | [pi-guardrails](https://github.com/aliou/pi-guardrails) (aliou) | `.env` file protection + AST-based dangerous command gates | `pi install npm:@aliou/pi-guardrails` |
-| [pi-interactive-subagents](https://github.com/HazAT/pi-interactive-subagents) (HazAT) | Spawn, orchestrate, and manage async subagent sessions in multiplexer cmux panes; main agent keeps working while subagents run in the background | `pi install git:github.com/HazAT/pi-interactive-subagents` |
 | [pi-intercom](https://github.com/nicobailon/pi-intercom) (nicobailon) | Direct 1:1 messaging between Pi sessions; augments subagents nicely | `pi install npm:pi-intercom` |
 | [pi-interview](https://github.com/nicobailon/pi-interview-tool) (nicobailon) | Interactive form-based input gathering with native window support | `pi install npm:pi-interview` |
 | [pi-invisible-continue](https://github.com/monotykamary/pi-invisible-continue) (monotykamary) | `/continue` resumes the agent loop without adding prompt text to the LLM context | `pi install npm:pi-invisible-continue` |
@@ -183,7 +191,6 @@ These other extensions have also improved my QoL in Pi, so I recommend checking 
 | [pi-rewind-hook](https://github.com/nicobailon/pi-rewind-hook) (nicobailon) | Records exact rewind points for files, allowing restoration during `/tree` navigation and across resumed and forked sessions | `pi install npm:pi-rewind-hook` |
 | [pi-rtk-optimizer](https://github.com/MasuRii/pi-rtk-optimizer) (MasuRii) | Rewrites bash commands to their [RTK](https://github.com/rtk-ai/rtk) equivalents and compacts noisy tool output to save tokens | `pi install npm:pi-rtk-optimizer` |
 | [pi-token-burden](https://github.com/Whamp/pi-token-burden) (Whamp) | Token usage breakdown and context burden analysis | `pi install npm:pi-token-burden` |
-| [pi-tool-display](https://github.com/MasuRii/pi-tool-display) (MasuRii) | Compact tool call rendering with diff visualization | `pi install npm:pi-tool-display` |
 | [pi-web-access](https://github.com/nicobailon/pi-web-access) (nicobailon) | Gemini-powered web search with AI-synthesized overviews and citations | `pi install npm:pi-web-access` |
 | [whimsical](https://github.com/mitsuhiko/agent-stuff/blob/main/pi-extensions/whimsical.ts) (mitsuhiko) | Whimsical messages while the agent is working | Copy to `~/.pi/agent/extensions/` |
 
