@@ -112,7 +112,7 @@ describe("codex compaction coordinator", () => {
         assert.equal(hooks.get("session_shutdown")?.length, 3);
     });
 
-    it("leaves compaction available when pi-codex-conversion is not loaded", () => {
+    it("leaves compaction available when pi-codex-provider is not loaded", () => {
         const { bus } = createHarness();
         const canonical = groundedQuery();
         bus.emit(CODEX_COMPACTION_COORDINATION_EVENT, canonical);

@@ -16,7 +16,6 @@ import {
     type SessionBeforeCompactResult,
     type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 
 import { registerGroundedCompactionHandlers } from "../grounded-compaction/registration.ts";
 import { createAssistantResponse, createEvent, createModel } from "../grounded-compaction/test/fixtures.ts";
@@ -26,15 +25,15 @@ import coordinator from "./index.ts";
 const conversionEntry = fileURLToPath(new URL(
     "../../npm/node_modules/@howaboua/pi-codex-conversion/dist/index.js", import.meta.url,
 ));
-const requireConversion = createRequire(conversionEntry);
+const providerEntry = fileURLToPath(new URL(
+    "../../npm/node_modules/@howaboua/pi-codex-provider/dist/index.js", import.meta.url,
+));
+const requireProvider = createRequire(providerEntry);
 const { prepareExtensionCompaction }: {
     prepareExtensionCompaction: (
         pi: ExtensionAPI, event: SessionBeforeCompactEvent, ctx: ExtensionContext,
     ) => Promise<SessionBeforeCompactResult | undefined>;
-} = requireConversion("@howaboua/pi-codex-conversion/dist/compaction.js");
-const { ALL_CODEX_ADAPTER_TOOL_NAMES }: { ALL_CODEX_ADAPTER_TOOL_NAMES: string[] } = requireConversion(
-    "@howaboua/pi-codex-conversion/dist/adapter/activation/runtime-plan.js",
-);
+} = requireProvider("./compaction.js");
 
 type Method = "pi" | "v2" | "both";
 type Hook = (event: ExtensionEvent, ctx: ExtensionContext) => object | void | Promise<object | void>;
@@ -58,8 +57,8 @@ afterEach(() => {
     rmSync(directory, { recursive: true, force: true });
 });
 
-function saveConfig(method: Method, path = join(directory, "pi-codex-conversion.json"), extra = {}) {
-    writeFileSync(path, JSON.stringify({ executionMode: "normal", compaction: { method }, ...extra }));
+function saveConfig(method: Method, path = join(directory, "pi-codex-provider.json")) {
+    writeFileSync(path, JSON.stringify({ compaction: { method } }));
 }
 
 function checkpoint(summary = "[OpenAI native compaction checkpoint]"): CompactionEntry {
@@ -108,11 +107,11 @@ async function harness(method: Method, order: "grounded-first" | "native-first",
         getCommands: () => [{
             name: "codex", source: "extension",
             sourceInfo: { source: "npm:@howaboua/pi-codex-conversion", path: conversionEntry, scope: "user", origin: "package" },
+        }, {
+            name: "codex-provider", source: "extension",
+            sourceInfo: { source: "npm:@howaboua/pi-codex-provider", path: providerEntry, scope: "user", origin: "package" },
         }],
-        getAllTools: () => ALL_CODEX_ADAPTER_TOOL_NAMES.map((name) => ({
-            name, description: name, parameters: Type.Object({}), exposure: "direct",
-            sourceInfo: { source: "npm:@howaboua/pi-codex-conversion", path: conversionEntry, scope: "user", origin: "package" },
-        })),
+        getAllTools: () => [],
     };
     // SAFETY: this registration double implements the event, command, renderer, and tool-discovery APIs used here.
     const pi = api as ExtensionAPI;
@@ -123,7 +122,7 @@ async function harness(method: Method, order: "grounded-first" | "native-first",
         },
         runBranchSummary: () => undefined,
     });
-    // Run pi-codex-conversion's preparation protocol before the native summarization stub.
+    // Run pi-codex-provider's preparation protocol before the native summarization stub.
     const native: CompactionHook = async (event, context) => {
         const prepared = await prepareExtensionCompaction(pi, event, context);
         if (prepared?.cancel || prepared?.compaction) return prepared;
@@ -160,6 +159,7 @@ describe("compaction method ownership", () => {
             it(`${method} selects one summarizer with ${order}`, async () => {
                 saveConfig(method);
                 const h = await harness(method, order);
+                assert.deepEqual(h.notices, []);
                 const owner = method === "pi" ? "grounded" : "native";
                 assert.equal((await h.compact())?.compaction?.summary, owner);
                 assert.deepEqual(h.calls, [owner]);
@@ -194,18 +194,19 @@ describe("compaction method ownership", () => {
     it("honors trusted project settings and ignores untrusted project settings", async () => {
         saveConfig("v2");
         mkdirSync(join(directory, ".pi"));
-        saveConfig("pi", join(directory, ".pi", "pi-codex-conversion.json"));
+        saveConfig("pi", join(directory, ".pi", "pi-codex-provider.json"));
         const trusted = await harness("pi", "native-first", true);
         assert.equal((await trusted.compact())?.compaction?.summary, "grounded");
         const untrusted = await harness("v2", "native-first", false);
         assert.equal((await untrusted.compact())?.compaction?.summary, "native");
     });
 
-    it("leaves grounded in control when native compaction is inactive", async () => {
+    it("uses provider settings and native compaction without conversion tools", async () => {
+        saveConfig("pi", join(directory, "pi-codex-conversion.json"));
         saveConfig("v2");
-        const h = await harness("pi", "native-first");
-        h.pi.getAllTools = () => [];
-        assert.equal((await h.compact())?.compaction?.summary, "grounded");
+        const h = await harness("v2", "native-first");
+        assert.equal((await h.compact())?.compaction?.summary, "native");
+        assert.deepEqual(h.calls, ["native"]);
     });
 
     it("cancels an aborted compaction before invoking either summarizer", async () => {

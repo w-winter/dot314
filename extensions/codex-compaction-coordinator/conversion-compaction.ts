@@ -11,7 +11,7 @@ import {
     type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 
-type ConversionConfig = { compaction: { method: "pi" | "v2" | "both" } };
+type ProviderConfig = { compaction: { method: "pi" | "v2" | "both" } };
 type Preparation = (event: SessionBeforeCompactEvent, ctx: ExtensionContext) => Promise<SessionBeforeCompactResult | void>;
 
 export interface ConversionCompaction {
@@ -22,42 +22,44 @@ export interface ConversionCompaction {
     dispose(): void;
 }
 
-/** Returns the loaded npm extension's startup compaction policy, or undefined when it is absent. */
+/** Returns the loaded Codex provider extension's startup compaction policy, or undefined when it is absent. */
 export function loadConversionCompaction(pi: ExtensionAPI, ctx: ExtensionContext): ConversionCompaction | undefined {
     const command = pi.getCommands().find(({ sourceInfo }) =>
-        /^npm:@howaboua\/pi-codex-conversion(?:@|$)/.test(sourceInfo.source));
+        /^npm:@howaboua\/pi-codex-provider(?:@|$)/.test(sourceInfo.source));
     if (!command) return undefined;
 
     // Resolve helpers from the same package version as the loaded extension.
-    const requireConversion = createRequire(command.sourceInfo.path);
+    const requireProvider = createRequire(command.sourceInfo.path);
     const configStore: {
-        readEffectiveCodexConversionConfig(options: {
+        readEffectiveProviderConfig(options: {
             cwd: string; projectTrusted: boolean; globalConfigPath: string;
-        }): ConversionConfig;
-    } = requireConversion("@howaboua/pi-codex-conversion/dist/adapter/activation/config-store.js");
-    const runtimePlan: {
-        resolveAdapterRuntimePlanForState(context: Pick<ExtensionContext, "model">, state: {
-            config: ConversionConfig; availableToolNames: string[];
-        }): { nativeCompaction: boolean; nativeReplay: boolean };
-    } = requireConversion("@howaboua/pi-codex-conversion/dist/adapter/activation/runtime-plan.js");
+            activatingModel: ExtensionContext["model"];
+        }): ProviderConfig;
+    } = requireProvider("./adapter/activation/config-store.js");
+    const policy: {
+        resolveProviderPolicy(context: Pick<ExtensionContext, "model">, config: ProviderConfig): {
+            nativeCompaction: boolean; nativeReplay: boolean;
+        };
+    } = requireProvider("./adapter/provider-policy.js");
     const checkpoints: {
         resolveLatestNativeCompactionEntry(entries: readonly SessionEntry[]):
             | { ok: true; entry: CompactionEntry }
             | { ok: false };
-    } = requireConversion("@howaboua/pi-codex-conversion/dist/adapter/compaction/details-store.js");
+    } = requireProvider("./adapter/compaction/details-store.js");
     const summaries: {
         hasPortableNativeCompactionSummary(entry: CompactionEntry): boolean;
-    } = requireConversion("@howaboua/pi-codex-conversion/dist/adapter/compaction/types.js");
+    } = requireProvider("./adapter/compaction/types.js");
     const preparation: {
         registerCompactionPreparation(api: ExtensionAPI, handler: Preparation): {
             prepare: Preparation; dispose(): void;
         };
-    } = requireConversion("@howaboua/pi-codex-conversion/dist/compaction.js");
+    } = requireProvider("./compaction.js");
 
-    const readConfig = (context: ExtensionContext) => configStore.readEffectiveCodexConversionConfig({
+    const readConfig = (context: ExtensionContext) => configStore.readEffectiveProviderConfig({
         cwd: context.cwd,
         projectTrusted: context.isProjectTrusted(),
-        globalConfigPath: join(getAgentDir(), "pi-codex-conversion.json"),
+        globalConfigPath: join(getAgentDir(), "pi-codex-provider.json"),
+        activatingModel: context.model,
     });
     const config = readConfig(ctx);
     const assertMethodUnchanged = (context: ExtensionContext) => {
@@ -79,10 +81,7 @@ export function loadConversionCompaction(pi: ExtensionAPI, ctx: ExtensionContext
         ...registered,
         delegates(event, context) {
             assertMethodUnchanged(context);
-            const plan = runtimePlan.resolveAdapterRuntimePlanForState(context, {
-                config,
-                availableToolNames: pi.getAllTools().map(({ name }) => name),
-            });
+            const plan = policy.resolveProviderPolicy(context, config);
             if (plan.nativeCompaction) return true;
             if (!plan.nativeReplay) return false;
             const latest = checkpoints.resolveLatestNativeCompactionEntry(event.branchEntries);

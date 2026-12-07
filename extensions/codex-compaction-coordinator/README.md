@@ -2,25 +2,25 @@
 
 Coordinates native compaction and cross-provider history portability for models whose provider is `openai-codex` and API is `openai-codex-responses` (called **Codex models** below).
 
-Requires Pi 1.6.1 or later.
+Requires Pi 1.8.0 or later.
 
 The coordinator depends on two integrations:
 
-- [howaboua's `@howaboua/pi-codex-conversion`](https://www.npmjs.com/package/@howaboua/pi-codex-conversion) 5.1.2 or later creates and replays encrypted OpenAI Responses V2 checkpoints through Pi's normal compaction pipeline. Install it with `pi install npm:@howaboua/pi-codex-conversion`.
+- [howaboua's `@howaboua/pi-codex-provider`](https://www.npmjs.com/package/@howaboua/pi-codex-provider) 0.0.1 or later creates and replays encrypted OpenAI Responses V2 checkpoints through Pi's normal compaction pipeline. Install it with `pi install npm:@howaboua/pi-codex-provider`.
 - [`grounded-compaction`](../grounded-compaction/README.md) is required to create portable plaintext summaries when another provider needs visible history covered by a native checkpoint.
 
 Aside: the other compaction-related extension in this repo, [`model-aware-compaction`](../model-aware-compaction/README.md), isn't a coordinator dependency. That extension independently changes when Pi begins compaction for whichever extension, or Pi's native logic, owns the compaction lifecycle at runtime.
 
 ## Behavior
 
-For Codex models, the compaction method selected in `/codex context` determines which extension writes the summary:
+For Codex models, the compaction method selected in `/codex-provider context` determines which extension writes the summary:
 
 - **Pi summary** uses grounded-compaction, including its model presets, prompt, file tracking, and user-message retention.
-- **Codex V2** and **Both** use pi-codex-conversion when its native compaction is active.
+- **Codex V2** and **Both** use pi-codex-provider when its native compaction is active.
 
-After changing the compaction method, run `/reload`. The coordinator reads the effective global and trusted project settings at session start and cancels compaction if the saved method changes before reloading.
+After changing the compaction method, run `/reload`. The coordinator reads the provider's effective global and trusted project settings at session start and cancels compaction if the saved method changes before reloading.
 
-If Pi summary is selected and the latest checkpoint is encrypted with no readable summary, pi-codex-conversion handles the next compaction to convert it to text. Grounded-compaction handles subsequent compactions. A checkpoint that already contains a readable summary, such as one created with Both, can be summarized by grounded-compaction directly.
+If Pi summary is selected and the latest checkpoint is encrypted with no readable summary, pi-codex-provider handles the next compaction to convert it to text. Grounded-compaction handles subsequent compactions. A checkpoint that already contains a readable summary, such as one created with Both, can be summarized by grounded-compaction directly.
 
 Keep the coordinator enabled when using Pi summary. Its portability and prewarming features process encrypted checkpoints from earlier sessions and earlier compaction-method selections.
 
