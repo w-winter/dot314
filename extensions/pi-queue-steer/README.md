@@ -68,7 +68,7 @@ The extension keeps Pi’s 2 delivery classes:
 - Pi’s `one-at-a-time` and `all` settings apply independently at active-run delivery boundaries
 - screenshots staged by `screenshots-picker` attach to queued steering and follow-ups, including `/followup <message>`
 
-The extension hands messages back to Pi’s native queues only when their delivery boundary arrives. They remain visible and editable before that point. Pi records delivered rows as normal user messages.
+The extension hands messages back to Pi's native queues only when their delivery boundary arrives. They remain visible and editable before that point. Skill commands (`/skill:name`) and prompt templates (`/name`) expand when the row is delivered. You can edit the command and its arguments while it is queued. Pi records delivered rows as normal user messages.
 
 ## Accepted steering event
 
@@ -123,9 +123,9 @@ npm run ci
 pi -e ./index.ts
 ```
 
-The automated suite covers both lanes, queue modes, delivery boundaries, stable edits, rollback, abort recovery, image preservation, failed handoffs, editor-frame extraction and editor composition. Check TUI changes in a real interactive Pi session as well.
+The automated suite covers both lanes, queue modes, delivery boundaries, skill and prompt-template expansion, stable edits, rollback, abort recovery, image preservation, failed handoffs, editor-frame extraction and editor composition. Check TUI changes in a real interactive Pi session as well.
 
-Tested with Pi 0.80.9.
+Tested with Pi 1.7.0.
 
 ## Security
 

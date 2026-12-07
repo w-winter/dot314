@@ -317,7 +317,7 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 		renderQueue(ctx);
 		try {
 			for (const item of items) {
-				pi.sendUserMessage(userContent(item), { deliverAs: lane });
+				pi.sendUserMessage(userContent(item), { deliverAs: lane, expandPromptTemplates: true });
 			}
 			// sendUserMessage is fire-and-forget. Keep the awaited boundary
 			// handler open until async input preflight reaches Pi's native queue.
@@ -365,7 +365,7 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 		paused = false;
 		renderQueue(ctx);
 		try {
-			pi.sendUserMessage(userContent(next));
+			pi.sendUserMessage(userContent(next), { expandPromptTemplates: true });
 			return true;
 		} catch (error) {
 			queue.prepend(next);

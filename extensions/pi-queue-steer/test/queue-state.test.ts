@@ -147,6 +147,7 @@ function createHarness(options: { cwd?: string; projectTrusted?: boolean; failSe
 	type UserMessageContent = string | (TextContent | ImageContent)[];
 	interface DeliveryOptions {
 		deliverAs?: QueueLane;
+		expandPromptTemplates?: boolean;
 	}
 	type HarnessEvent = QueueSteerAcceptedEventV1 | QueueSteerAttachmentsEventV1;
 	type EventHandler = (event: HarnessEvent) => void;
@@ -233,7 +234,7 @@ function createHarness(options: { cwd?: string; projectTrusted?: boolean; failSe
 		sendUserMessage(content: UserMessageContent, deliveryOptions?: DeliveryOptions) {
 			if (options.failSend) throw new Error("delivery failed");
 			sent.push({ content, options: deliveryOptions });
-			if (deliveryOptions) pending = true;
+			if (deliveryOptions?.deliverAs) pending = true;
 		},
 	};
 
@@ -466,7 +467,7 @@ test("follow-up action converts the edited steering row to a follow-up", async (
 	await harness.emit("agent_end");
 	assert.deepEqual(harness.sent[0], {
 		content: "already later",
-		options: { deliverAs: "followUp" },
+		options: { deliverAs: "followUp", expandPromptTemplates: true },
 	});
 	assert.equal(harness.emittedEvents.length, 1);
 });
@@ -487,7 +488,7 @@ test("follow-up action converts the edited follow-up row to steering", async () 
 	await harness.emit("turn_end", { message: { role: "assistant", stopReason: "toolUse" } });
 	assert.deepEqual(harness.sent[0], {
 		content: "already steering",
-		options: { deliverAs: "steer" },
+		options: { deliverAs: "steer", expandPromptTemplates: true },
 	});
 });
 
@@ -578,7 +579,7 @@ test("injects one owned steering row at Pi's native turn boundary", async () => 
 	await enqueue(harness, "steer", "second steer");
 
 	await harness.emit("turn_end", { message: { role: "assistant", stopReason: "toolUse" } });
-	assert.deepEqual(harness.sent[0], { content: "first steer", options: { deliverAs: "steer" } });
+	assert.deepEqual(harness.sent[0], { content: "first steer", options: { deliverAs: "steer", expandPromptTemplates: true } });
 	assert.match(renderWidget(harness), /second steer/);
 	assert.doesNotMatch(renderWidget(harness), /first steer/);
 });
@@ -590,7 +591,7 @@ test("injects follow-ups through Pi's native continuation queue at agent_end", a
 	await enqueue(harness, "followUp", "later two");
 
 	await harness.emit("agent_end");
-	assert.deepEqual(harness.sent[0], { content: "later one", options: { deliverAs: "followUp" } });
+	assert.deepEqual(harness.sent[0], { content: "later one", options: { deliverAs: "followUp", expandPromptTemplates: true } });
 	assert.match(renderWidget(harness), /later two/);
 });
 
@@ -637,7 +638,7 @@ test("/followup queues a visible follow-up without requiring Alt+Enter", async (
 	await harness.emit("agent_end");
 	assert.deepEqual(harness.sent[0], {
 		content: "check the tests afterward",
-		options: { deliverAs: "followUp" },
+		options: { deliverAs: "followUp", expandPromptTemplates: true },
 	});
 });
 
@@ -733,7 +734,7 @@ test("editing-mode Enter saves in place without changing the delivery lane", asy
 	harness.editor.handleInput("enter");
 	assert.equal(harness.sent.length, 0);
 	await harness.emit("turn_end", { message: { role: "assistant", stopReason: "toolUse" } });
-	assert.deepEqual(harness.sent[0], { content: "edited", options: { deliverAs: "steer" } });
+	assert.deepEqual(harness.sent[0], { content: "edited", options: { deliverAs: "steer", expandPromptTemplates: true } });
 });
 
 test("Escape rolls back an inline edit and releases its pin", async () => {
