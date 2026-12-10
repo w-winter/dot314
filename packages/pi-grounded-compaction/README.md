@@ -233,8 +233,8 @@ Compaction is also cancelled, with a diagnostic, for any of these:
 
 - The summary stops at the model's output limit. Summary requests ask for the model's maximum output.
 - Retention fails: the summarizer returns an invalid shortening, saved retention data is unreadable, or a recovery file can't be written.
-- The finished summary would leave the model that continues the session too little room for its prompt, tools, kept messages and `reserveTokens`.
-- The session, branch, model, prompt or tools change while the summary is being written.
+- The finished summary would leave the model that continues the session too little room for its prompt, tools, kept messages and `reserveTokens`. The check uses the model selected when the summary finishes and that model's `reserveTokens`, including its `compaction.modelOverrides` entry, so you can switch models while compaction runs.
+- The session, prompt or tools change, or the branch gains or edits messages, while the summarizer writes the summary.
 - The previous compaction is an encrypted Codex checkpoint whose portable summary codex-compaction-coordinator hasn't finished. The message explains how to build it.
 
 An explicit `-p` preset cancels if its model cannot fit the request or fails while summarizing. Other summarization failures on a compaction that did fit leave Pi's stock compaction available. Aborts cancel quietly.

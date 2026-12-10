@@ -13,7 +13,7 @@ import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai
 
 import { readGroundedRetentionRecord, readGroundedSummaryBody, type SavedRetentionDecision } from "../_shared/grounded-compaction-record.ts";
 import { executePreflightedSummaryBatch, preflightSummaryBatch, prepareSummaryBatch } from "./summary-execution.ts";
-import { createAssistantResponse, createModel, createContext, createDeps, createEvent, createTestConfig } from "./test/fixtures.ts";
+import { createAssistantResponse, createModel, createContext, createDeps, createEvent, createTestConfig, messageEntry } from "./test/fixtures.ts";
 import { runGroundedCompaction } from "./index.ts";
 import { PromptExpansionWriter } from "../_shared/prompt-expansion.ts";
 import {
@@ -33,8 +33,8 @@ import {
     type UserMessageSource,
 } from "./retention.ts";
 
-const model = { provider: "test", id: "continuing", contextWindow: 200_000 };
 const settings = { enabled: true, reserveTokens: 500, keepRecentTokens: 1 };
+const continuation = { contextWindow: 200_000, reserveTokens: settings.reserveTokens };
 const envelope = (decisions: JsonValue, body = "## Brief\nContinue testing.") =>
     `## Grounded retention decisions\n\n\`\`\`json\n${JSON.stringify({ decisions })}\n\`\`\`\n\n${body}`;
 
@@ -65,7 +65,7 @@ function prepare(session: SessionManager) {
         signal: new AbortController().signal, reason: "manual", willRetry: false, customInstructions: undefined,
     };
     const snapshot = captureRetentionSnapshot(event, {
-        sessionId: session.getSessionId(), sessionDir: session.getSessionDir(), leafId: session.getLeafId(), model,
+        sessionId: session.getSessionId(), sessionDir: session.getSessionDir(), leafId: session.getLeafId(),
     });
     return { event, snapshot, sources: prepareRetentionSources(event, snapshot, 1) };
 }
@@ -97,7 +97,7 @@ function readFences(markdown: string) {
 
 describe("grounded retention identity", () => {
     it("cancels ordinary results on changed ownership or effective system/tools with retention on or off", async () => {
-        for (const budget of [null, 4000]) for (const change of ["model", "session", "leaf", "system", "tools"]) {
+        for (const budget of [null, 4000]) for (const change of ["session", "leaf", "system", "tools"]) {
             const continuing = createModel({ id: "continuing", contextWindow: 200_000 });
             const writer = createModel({ id: "writer", contextWindow: 200_000, maxTokens: 32_000 });
             const { ctx, notifications } = createContext([continuing, writer], continuing);
@@ -117,9 +117,8 @@ describe("grounded retention identity", () => {
                     verbatimUserMessageTokens: budget, defaultPreset: "writer", presets: { writer: { model: "anthropic/writer" } },
                 }),
                 complete: async () => {
-                    if (change === "model") ctx.model = createModel({ id: "smaller", contextWindow: 20_000 });
                     if (change === "session") sessionId = "replacement";
-                    if (change === "leaf") event.branchEntries.push({ type: "custom", customType: "new-work", id: "new-leaf", parentId: ctx.sessionManager.getLeafId(), timestamp: new Date().toISOString() });
+                    if (change === "leaf") event.branchEntries.push({ ...messageEntry("new-leaf", "user", "New work"), parentId: ctx.sessionManager.getLeafId() });
                     if (change === "system") system.content = "changed system";
                     if (change === "tools") system.toolsAdded![0].description = "changed tool";
                     const body = "x".repeat(70_000);
@@ -130,18 +129,47 @@ describe("grounded retention identity", () => {
             assert.match(notifications.at(-1) ?? "", /session-state/, `${budget}/${change}`);
             if (change === "leaf") assert.equal(ctx.sessionManager.getLeafId(), "new-leaf");
             if (change === "session") assert.equal(ctx.sessionManager.getSessionId(), "replacement");
-            if (change === "model") assert.equal(ctx.model?.id, "smaller");
         }
     });
-    it("rejects a changed leaf, model or system state before returning a result", () => {
+    it("checks a result against the model selected when the summary finishes, with retention on or off", async () => {
+        for (const budget of [null, 4000]) for (const target of ["roomy", "small"] as const) {
+            const original = createModel({ id: "continuing", contextWindow: 200_000 });
+            const writer = createModel({ id: "writer", contextWindow: 200_000, maxTokens: 32_000 });
+            const { ctx, notifications } = createContext([original, writer], original);
+            const event = createEvent();
+            ctx.sessionManager.getLeafId = () => event.branchEntries.at(-1)!.id;
+            ctx.sessionManager.getBranch = () => event.branchEntries;
+            const result = await runGroundedCompaction(event, ctx, createDeps({
+                loadConfig: async () => createTestConfig({
+                    verbatimUserMessageTokens: budget, defaultPreset: "writer", presets: { writer: { model: "anthropic/writer" } },
+                }),
+                complete: async () => {
+                    ctx.model = createModel({ id: target, contextWindow: target === "roomy" ? 300_000 : 20_000 });
+                    event.branchEntries.push({ type: "model_change", id: "switch", parentId: event.branchEntries.at(-1)!.id,
+                        timestamp: new Date().toISOString(), provider: "anthropic", modelId: target });
+                    const body = "x".repeat(70_000);
+                    return createAssistantResponse(budget === null ? body : envelope([], body));
+                },
+                resolveReserveTokens: (model) => model?.id === "small" ? 5_000 : 800,
+            }));
+            if (target === "roomy") assert.ok(result && "compaction" in result, `${budget}/${target}`);
+            else {
+                assert.deepEqual(result, { cancel: true }, `${budget}/${target}`);
+                assert.match(notifications.at(-1) ?? "", /continuation-capacity/, `${budget}/${target}`);
+            }
+        }
+    });
+    it("rejects a changed leaf or system state before returning a result", () => {
         const session = SessionManager.inMemory();
         user(session, "source");
-        session.appendMessage(fauxAssistantMessage("kept"));
+        const kept = session.appendMessage(fauxAssistantMessage("kept"));
         const { snapshot } = prepare(session);
         const owner = { sessionId: snapshot.sessionId, sessionDir: snapshot.sessionDir, leafId: snapshot.leafId,
-            model, systemMessage: getCurrentSystemMessage(snapshot.projection.messages) };
-        assert.doesNotThrow(() => assertCompactionOwner(owner, session, model));
-        assert.throws(() => assertCompactionOwner(owner, session, { ...model, id: "different" }), /changed/);
+            systemMessage: getCurrentSystemMessage(snapshot.projection.messages) };
+        assert.doesNotThrow(() => assertCompactionOwner(owner, session));
+        session.appendModelChange("test", "different");
+        session.appendThinkingLevelChange("high");
+        assert.doesNotThrow(() => assertCompactionOwner(owner, session));
         const systemChanged = {
             getSessionId: () => session.getSessionId(), getSessionDir: () => session.getSessionDir(),
             getLeafId: () => session.getLeafId(),
@@ -149,9 +177,13 @@ describe("grounded retention identity", () => {
                 message: { role: "system" as const, content: "changed rules", timestamp: 0 } },
                 ...session.getBranch().map((entry, index) => index === 0 ? { ...entry, parentId: "system" } : entry)],
         };
-        assert.throws(() => assertCompactionOwner(owner, systemChanged, model), /changed/);
+        assert.throws(() => assertCompactionOwner(owner, systemChanged), /changed/);
+        const beforeEdit = session.getLeafId()!;
+        session.appendContextEdit(kept, { content: "edited" });
+        assert.throws(() => assertCompactionOwner(owner, session), /changed/);
+        session.branch(beforeEdit);
         user(session, "a new message");
-        assert.throws(() => assertCompactionOwner(owner, session, model), /changed/);
+        assert.throws(() => assertCompactionOwner(owner, session), /changed/);
     });
 
     it("uses the effective prior compaction's stored body and rejects mismatched preparation", () => {
@@ -252,7 +284,7 @@ describe("grounded retention identity", () => {
         assert.deepEqual(offered, [quoted]);
         const { texts } = readFences(selectRetainedSupplement({
             event, snapshot: { ...snapshot, sessionDir: "/sessions" }, sources, decisions: sources.carriedDecisions,
-            summaryBody: "Summary", ledger: { mode: "off" }, budget: 4000,
+            summaryBody: "Summary", ledger: { mode: "off" }, budget: 4000, continuation,
         }).supplement);
         assert.deepEqual(texts, [plainText.split("\n")[0], "\nmy own words", templatedText, quotedText]);
 
@@ -289,7 +321,7 @@ describe("grounded retention identity", () => {
         const { event, snapshot, sources } = prepare(session);
         const selected = selectRetainedSupplement({
             event, snapshot: { ...snapshot, sessionDir: "/sessions" }, sources, decisions: sources.carriedDecisions,
-            summaryBody: "Summary", ledger: { mode: "off" }, budget: 1800,
+            summaryBody: "Summary", ledger: { mode: "off" }, budget: 1800, continuation,
         });
         assert.deepEqual(selected.record.retainedEntryIds, [first, second, third]);
         assert.equal(selected.supplement.split(instructions).length - 1, 1);
@@ -308,7 +340,7 @@ describe("grounded retention identity", () => {
         const next = prepare(session);
         const result = selectRetainedSupplement({
             ...next, snapshot: { ...next.snapshot, sessionDir: "/sessions" }, decisions: next.sources.carriedDecisions,
-            summaryBody: "Summary", ledger: { mode: "off" }, budget: 5000,
+            summaryBody: "Summary", ledger: { mode: "off" }, budget: 5000, continuation,
         });
         assert.ok(!result.record.retainedEntryIds.includes(first));
         assert.ok(result.supplement.includes(secondText));
@@ -316,7 +348,7 @@ describe("grounded retention identity", () => {
         const unshortenedSources = prepareRetentionSources(next.event, next.snapshot, Number.MAX_SAFE_INTEGER);
         const unshortened = selectRetainedSupplement({
             ...next, snapshot: { ...next.snapshot, sessionDir: "/sessions" }, sources: unshortenedSources,
-            decisions: unshortenedSources.carriedDecisions, summaryBody: "Summary", ledger: { mode: "off" }, budget: 5000,
+            decisions: unshortenedSources.carriedDecisions, summaryBody: "Summary", ledger: { mode: "off" }, budget: 5000, continuation,
         });
         assert.equal(unshortened.supplement.split(instructions).length - 1, 3);
     });
@@ -332,7 +364,7 @@ describe("grounded retention identity", () => {
         const { event, snapshot, sources } = prepare(session);
         const result = selectRetainedSupplement({
             event, snapshot: { ...snapshot, sessionDir: "/sessions" }, sources, decisions: sources.carriedDecisions,
-            summaryBody: "Summary", ledger: { mode: "off" }, budget: 1200,
+            summaryBody: "Summary", ledger: { mode: "off" }, budget: 1200, continuation,
         });
         assert.deepEqual(result.record.retainedEntryIds, [latest]);
         assert.ok(result.supplement.includes(latestText));
@@ -425,7 +457,7 @@ describe("grounded retention boundaries", () => {
         const retained = selectRetainedSupplement({
             event, snapshot: { ...snapshot, sessionDir: "/sessions" }, sources,
             decisions: new Map([...sources.carriedDecisions, ...result.decisions]),
-            summaryBody: result.summaryBody, ledger: { mode: "off" }, budget: 4000,
+            summaryBody: result.summaryBody, ledger: { mode: "off" }, budget: 4000, continuation,
         });
         assert.ok(retained.supplement.includes(authorization));
         assert.ok(!retained.supplement.includes("Skill instructions."));
@@ -473,7 +505,7 @@ describe("grounded retention boundaries", () => {
         const { event, snapshot, sources } = prepare(session);
         const params = {
             event, snapshot, sources, decisions: sources.carriedDecisions, summaryBody: "Summary",
-            ledger: { mode: "off" as const }, budget: 200,
+            ledger: { mode: "off" as const }, budget: 200, continuation,
         };
         const selected = selectRetainedSupplement(params);
         assert.deepEqual(selected.record.retainedEntryIds, [older]);
@@ -484,10 +516,10 @@ describe("grounded retention boundaries", () => {
             systemMessage: { role: "system", content: "System prompt", toolsAdded: [], timestamp: 0 },
         }]);
         const tokens = convertToLlm(preview.messages).reduce((total, message) => total + estimateMessageTokens(message), 0);
-        assert.ok(tokens + settings.reserveTokens <= snapshot.continuingModel.contextWindow);
+        assert.ok(tokens + continuation.reserveTokens <= continuation.contextWindow);
         assert.equal(selectRetainedSupplement({ ...params, budget: 1 }).supplement, "");
         assert.throws(() => selectRetainedSupplement({
-            ...params, snapshot: { ...snapshot, continuingModel: { ...snapshot.continuingModel, contextWindow: 10 } },
+            ...params, continuation: { ...continuation, contextWindow: 10 },
         }), /continuation/i);
     });
     it("labels every retained block and keeps message text from closing its own fence", () => {
@@ -511,7 +543,7 @@ describe("grounded retention boundaries", () => {
         ]);
         const { supplement } = selectRetainedSupplement({
             event, snapshot: { ...snapshot, sessionDir: "/sessions" }, sources: { ...sources, candidates }, decisions,
-            summaryBody: "Summary", ledger: { mode: "off" }, budget: 4000,
+            summaryBody: "Summary", ledger: { mode: "off" }, budget: 4000, continuation,
         });
         const recovery = (index: number) =>
             `Exact source revision: ${JSON.stringify(`/sessions/${snapshot.sessionId}.verbatim/${candidates[index].contentHash}.txt`)}`;

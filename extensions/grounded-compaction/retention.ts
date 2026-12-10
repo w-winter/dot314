@@ -24,6 +24,7 @@ import {
     type SessionEntry,
     type SessionMessageEntry,
     type SessionProjection,
+    sessionEntryToContextMessages,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
@@ -137,8 +138,16 @@ export interface CompactionOwner {
     sessionId: string;
     sessionDir: string;
     leafId: string | null;
-    model: { provider: string; id: string; contextWindow: number } | undefined;
     systemMessage: SystemMessage | undefined;
+}
+
+/**
+ * The model the compacted session continues with, read when the summary finishes: its context window (absent when no
+ * model is selected) and the response space its compaction settings reserve.
+ */
+export interface ContinuationTarget {
+    contextWindow: number | undefined;
+    reserveTokens: number;
 }
 
 /** Frozen source history needed only by retention-enabled attempts. */
@@ -146,7 +155,6 @@ export interface RetentionSnapshot {
     sessionId: string;
     sessionDir: string;
     leafId: string;
-    continuingModel: { key: string; contextWindow: number };
     branchEntries: readonly SessionEntry[];
     projection: SessionProjection;
 }
@@ -215,15 +223,12 @@ function createSource(entry: SessionMessageEntry, text: string): UserMessageSour
     return { entryId: entry.id, timestamp: entry.timestamp, text, contentHash: hashText(text), lines: splitTextLines(text) };
 }
 
-/** Captures the session, branch, continuing model, and projection an attempt is bound to. */
+/** Captures the session, branch, and projection an attempt is bound to. */
 export function captureRetentionSnapshot(
     event: SessionBeforeCompactEvent,
     owner: Omit<CompactionOwner, "systemMessage">,
 ): RetentionSnapshot {
-    const { model, leafId } = owner;
-    if (!model || !Number.isFinite(model.contextWindow) || model.contextWindow <= 0) {
-        throw new RetentionError("session-state", "Retention needs a continuing model with a positive context window");
-    }
+    const { leafId } = owner;
     const lastEntry = event.branchEntries.at(-1);
     if (!leafId || lastEntry?.id !== leafId) {
         throw new RetentionError("session-state", "The compaction branch does not end at the session's current leaf");
@@ -238,28 +243,34 @@ export function captureRetentionSnapshot(
         sessionId: owner.sessionId,
         sessionDir: owner.sessionDir,
         leafId,
-        continuingModel: { key: `${model.provider}/${model.id}`, contextWindow: model.contextWindow },
         branchEntries,
         projection,
     };
 }
 
-/** Checks the session and effective prompt/tool state against the attempt's captured owner. */
+/**
+ * Checks the session and effective prompt/tool state against the attempt's captured owner. The branch may have grown
+ * past the captured leaf only by entries that leave model context unchanged, such as model or thinking-level changes.
+ */
 export function assertCompactionOwner(
     owner: CompactionOwner,
-    session: { getSessionId(): string; getSessionDir(): string; getLeafId(): string | null; getBranch(): SessionEntry[] },
-    model: { provider: string; id: string; contextWindow: number } | undefined,
+    session: { getSessionId(): string; getSessionDir(): string; getBranch(): SessionEntry[] },
 ): void {
+    const branch = session.getBranch();
+    const capturedLeaf = branch.findIndex((entry) => entry.id === owner.leafId);
     if (session.getSessionId() !== owner.sessionId || session.getSessionDir() !== owner.sessionDir
-        || session.getLeafId() !== owner.leafId || !model || !owner.model
-        || model.provider !== owner.model.provider || model.id !== owner.model.id
-        || model.contextWindow !== owner.model.contextWindow) {
-        throw new RetentionError("session-state", "Session, branch or continuing model changed during compaction");
+        || capturedLeaf < 0 || !branch.slice(capturedLeaf + 1).every(addsNoContext)) {
+        throw new RetentionError("session-state", "Session changed or the branch gained context during compaction");
     }
-    const current = getCurrentSystemMessage(buildSessionProjection(session.getBranch()).messages);
+    const current = getCurrentSystemMessage(buildSessionProjection(branch).messages);
     if (!isDeepStrictEqual(current, owner.systemMessage)) {
         throw new RetentionError("session-state", "System prompt or tool state changed during compaction");
     }
+}
+
+/** Whether an entry leaves model context unchanged. A context edit adds no messages but rewrites the entry it targets. */
+function addsNoContext(entry: SessionEntry): boolean {
+    return entry.type !== "context_edit" && sessionEntryToContextMessages(entry).length === 0;
 }
 
 /**
@@ -625,12 +636,13 @@ export function selectRetainedSupplement(params: {
     summaryBody: string;
     ledger: FilesTouchedLedger;
     budget: number;
+    continuation: ContinuationTarget;
 }): RetainedSupplement {
-    const { event, snapshot, sources, decisions, summaryBody, ledger, budget } = params;
+    const { event, snapshot, sources, decisions, summaryBody, ledger, budget, continuation } = params;
     const capacity = {
         branchEntries: snapshot.branchEntries, projection: snapshot.projection,
         firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore,
-        contextWindow: snapshot.continuingModel.contextWindow, reserveTokens: event.preparation.settings.reserveTokens,
+        ...continuation,
     };
     const base = appendReaderLedger(summaryBody, ledger);
     const available = Math.min(budget, remainingContinuationTokens({ ...capacity, summary: base }));

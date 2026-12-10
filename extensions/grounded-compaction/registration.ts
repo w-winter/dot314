@@ -1,11 +1,12 @@
-import type {
-    ExtensionAPI,
-    ExtensionContext,
-    SessionBeforeCompactEvent,
-    SessionBeforeCompactResult,
-    SessionBeforeTreeEvent,
-    SessionBeforeTreeResult,
-    SessionEntry,
+import {
+    SettingsManager,
+    type ExtensionAPI,
+    type ExtensionContext,
+    type SessionBeforeCompactEvent,
+    type SessionBeforeCompactResult,
+    type SessionBeforeTreeEvent,
+    type SessionBeforeTreeResult,
+    type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
@@ -32,6 +33,12 @@ export type PreviousSummaryRequest = {
 };
 
 export type PreviousSummaryLookup = (request: PreviousSummaryRequest) => PreviousSummaryResponse;
+
+/**
+ * Pi's compaction `reserveTokens` for a model under the session's current settings, applying its per-model override.
+ * Throws when the setting is invalid.
+ */
+export type ReserveTokensLookup = (model: ExtensionContext["model"]) => number;
 
 /** The emitted payload. A listener may replace `response` with anything, so it is parsed after the emit. */
 type PreviousSummaryQuery = PreviousSummaryRequest & {
@@ -100,6 +107,7 @@ export interface GroundedCompactionHandlers<
         event: SessionBeforeCompactEvent,
         ctx: ExtensionContext,
         queryPreviousSummary: PreviousSummaryLookup,
+        resolveReserveTokens: ReserveTokensLookup,
     ) => Promise<CompactionResult> | CompactionResult;
     runBranchSummary: (
         event: SessionBeforeTreeEvent,
@@ -142,7 +150,12 @@ export function registerGroundedCompactionHandlers<
             }
             return { cancel: true };
         }
-        return handlers.runCompaction(event, ctx, (request) => queryReadablePreviousSummary(pi, request));
+        return handlers.runCompaction(
+            event,
+            ctx,
+            (request) => queryReadablePreviousSummary(pi, request),
+            (model) => SettingsManager.inMemory(pi.getSettings()).getCompactionReserveTokens(model),
+        );
     });
 
     pi.on("session_before_tree", async (event, ctx) => handlers.runBranchSummary(event, ctx));

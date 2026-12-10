@@ -23,6 +23,9 @@ export type TestContext = {
 
 export type GroundedRunDeps = NonNullable<Parameters<typeof runGroundedCompaction>[2]>;
 
+/** Pi's compaction `reserveTokens` in these fixtures, for every model. */
+const TEST_RESERVE_TOKENS = 800;
+
 export function createModel(overrides?: Partial<Model<Api>>): Model<Api> {
     return {
         id: "claude-sonnet-4",
@@ -123,6 +126,8 @@ export function createContext(
     const notifications: string[] = [];
     const notificationLevels: Array<{ message: string; level?: string }> = [];
     const authLookups: string[] = [];
+    // The session holds the default event's branch; tests that compact a different branch replace these accessors.
+    const branch = createEvent().branchEntries;
 
     return {
         notifications,
@@ -138,7 +143,7 @@ export function createContext(
             },
             model: currentModel,
             cwd: "/repo",
-            sessionManager: { getSessionDir: () => "", getSessionId: () => "test", getLeafId: () => null, getBranch: () => [], getEntries: () => [] },
+            sessionManager: { getSessionDir: () => "", getSessionId: () => "test", getLeafId: () => branch.at(-1)!.id, getBranch: () => branch, getEntries: () => [] },
             modelRegistry: {
                 getAll() {
                     return models;
@@ -184,7 +189,7 @@ export function createEvent(overrides?: Partial<SessionBeforeCompactEvent>): Ses
             },
             settings: {
                 enabled: true,
-                reserveTokens: 800,
+                reserveTokens: TEST_RESERVE_TOKENS,
                 keepRecentTokens: 400,
             },
         },
@@ -251,6 +256,7 @@ export function createDeps(overrides: Partial<GroundedRunDeps> = {}): GroundedRu
         loadBranchSummaryPrompt: async () => undefined,
         // No extension holds readable text for a previous compaction, as when the coordinator is not loaded.
         queryPreviousSummary: () => ({ status: "unavailable" }),
+        resolveReserveTokens: () => TEST_RESERVE_TOKENS,
         ...overrides,
     };
 }

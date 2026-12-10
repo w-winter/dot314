@@ -31,6 +31,7 @@ describe("grounded-compaction capacity routing", () => {
         const deps = createDeps({
             loadConfig: async () => createTestConfig({ defaultPreset: "writer", presets: { writer: { model: "anthropic/writer" } } }),
             complete: async () => createAssistantResponse(body),
+            resolveReserveTokens: () => event.preparation.settings.reserveTokens,
         });
         assert.deepEqual(await runGroundedCompaction(event, ctx, deps), { cancel: true });
         const draft: CompactionEntry = {
@@ -113,6 +114,7 @@ describe("grounded-compaction capacity routing", () => {
                 cappedCalls.push(model.id);
                 return createAssistantResponse("capped summary");
             },
+            resolveReserveTokens: () => reserveTokens,
             loadConfig: loadConfigWithLimit(4),
         }));
 
@@ -127,6 +129,7 @@ describe("grounded-compaction capacity routing", () => {
                 fullCalls.push(model.id);
                 return createAssistantResponse("large summary");
             },
+            resolveReserveTokens: () => reserveTokens,
             loadConfig: loadConfigWithLimit(null),
         }));
 

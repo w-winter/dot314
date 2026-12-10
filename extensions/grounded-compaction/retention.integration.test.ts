@@ -23,12 +23,13 @@ it("retains exact revisions through real compaction, resume, forks and failed at
     const sessions: Awaited<ReturnType<typeof createAgentSession>>["session"][] = [];
     try {
         let retention = true;
-        let behavior: "normal" | "length" | "invalid" | "change-leaf" | "abort" = "normal";
+        let behavior: "normal" | "length" | "invalid" | "change-leaf" | "abort" | "switch-model" = "normal";
+        let switchTarget = "";
         const requests: TranscriptContext[] = [];
         let activeManager: SessionManager;
         let controller = new AbortController();
         const factory = (pi: ExtensionAPI) => registerGroundedCompaction(pi, {
-            runCompaction: (event, ctx, queryPreviousSummary) => runGroundedCompaction({ ...event, signal: controller.signal }, ctx, {
+            runCompaction: (event, ctx, queryPreviousSummary, resolveReserveTokens) => runGroundedCompaction({ ...event, signal: controller.signal }, ctx, {
                 collectFilesTouched: () => [],
                 loadConfig: async () => parseConfig({
                     includeFilesTouched: "writerAndReader", verbatimUserMessageTokens: retention ? 4000 : null, verbatimUserMessageFlagChars: 100,
@@ -36,18 +37,27 @@ it("retains exact revisions through real compaction, resume, forks and failed at
                 loadCompactionPrompt: async () => "Include every current constraint. Preserve the public API.",
                 loadBranchSummaryPrompt: async () => undefined,
                 queryPreviousSummary,
+                resolveReserveTokens,
             }),
         });
         async function start(manager: SessionManager) {
             activeManager = manager;
-            const faux = fauxProvider({ provider: "faux", models: [{ id: "retention-e2e", contextWindow: 100_000 }], tokensPerSecond: 100_000 });
-            faux.setResponses(Array.from({ length: 40 }, () => (context: TranscriptContext) => {
+            const faux = fauxProvider({
+                provider: "faux", tokensPerSecond: 100_000,
+                models: [{ id: "retention-e2e", contextWindow: 100_000 }, { id: "retention-roomy", contextWindow: 200_000 }, { id: "retention-reserved", contextWindow: 100_000 }],
+            });
+            faux.setResponses(Array.from({ length: 40 }, () => async (context: TranscriptContext) => {
                 requests.push(structuredClone(context));
                 if (!getCurrentSystemPrompt(context.messages).includes("structured compaction summary")) {
                     return fauxAssistantMessage("Work remains in progress. ".repeat(30));
                 }
                 if (behavior === "abort") controller.abort();
-                if (behavior === "change-leaf") activeManager.appendCustomEntry("test-change", {});
+                if (behavior === "change-leaf") activeManager.appendMessage({ role: "user", content: "New work during compaction", timestamp: Date.now() });
+                if (behavior === "switch-model") {
+                    const target = faux.getModel(switchTarget);
+                    assert.ok(target);
+                    await sessions.at(-1)!.setModel(target);
+                }
                 if (behavior === "length") return fauxAssistantMessage("truncated summary", { stopReason: "length" });
                 if (behavior === "invalid") return fauxAssistantMessage("missing retention envelope");
                 const prompt = context.messages.filter((message) => message.role === "user").map((message) => contentText(message.content)).join("\n");
@@ -64,7 +74,10 @@ it("retains exact revisions through real compaction, resume, forks and failed at
             const { session } = await createAgentSession({
                 cwd: dir, agentDir: dir, model: faux.getModel(), thinkingLevel: "off", modelRuntime: runtime,
                 resourceLoader, tools: ["read"], sessionManager: manager,
-                settingsManager: SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 20, reserveTokens: 1000 } }),
+                settingsManager: SettingsManager.inMemory({ compaction: {
+                    enabled: false, keepRecentTokens: 20, reserveTokens: 1000,
+                    modelOverrides: { "faux/retention-reserved": { reserveTokens: 99_999 } },
+                } }),
             });
             sessions.push(session);
             return session;
@@ -172,7 +185,7 @@ it("retains exact revisions through real compaction, resume, forks and failed at
         const disabledCompactions = child.getBranch().filter((entry) => entry.type === "compaction").length;
         await assert.rejects(session.compact(), /cancel/i);
         assert.equal(child.getBranch().filter((entry) => entry.type === "compaction").length, disabledCompactions);
-        assert.equal(child.getLeafEntry()?.type, "custom");
+        assert.equal(child.getLeafEntry()?.type, "message");
         behavior = "normal";
         const beforeDisabled = requests.length;
         await session.compact();
@@ -180,6 +193,22 @@ it("retains exact revisions through real compaction, resume, forks and failed at
         assert.ok(!input.includes("Exact source revision"));
         assert.ok(!input.includes("retention-editable"));
         assert.ok(input.includes("Preserve the public API"));
+
+        // A model switch during summarization adds only a model_change entry; the result is checked against the new model.
+        await session.prompt("Attempt a model switch");
+        behavior = "switch-model";
+        switchTarget = "retention-roomy";
+        await session.compact();
+        assert.equal(session.model?.id, "retention-roomy");
+        assert.equal(child.getLeafEntry()?.type, "compaction");
+        behavior = "normal";
+        await session.prompt("Attempt a switch to a model whose reserve leaves no room");
+        const beforeReserved = child.getBranch().filter((entry) => entry.type === "compaction").length;
+        behavior = "switch-model";
+        switchTarget = "retention-reserved";
+        await assert.rejects(session.compact(), /cancel/i);
+        assert.equal(child.getBranch().filter((entry) => entry.type === "compaction").length, beforeReserved);
+        behavior = "normal";
         assert.ok((await readdir(child.getSessionDir())).some((name) => name.endsWith(".jsonl")));
         passed = true;
     } finally {

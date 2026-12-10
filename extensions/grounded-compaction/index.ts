@@ -22,7 +22,7 @@ import {
     assertCompactionOwner, captureRetentionSnapshot, prepareRetentionSources, publishSelectedSidecars,
     readPreparedSummaryBody, RetentionError, selectRetainedSupplement, serializeRetentionSpan,
     remainingContinuationTokens,
-    type RetentionSnapshot, type RetentionSources,
+    type ContinuationTarget, type RetentionSnapshot, type RetentionSources,
 } from "./retention.ts";
 import {
     CURRENT_PRESET_SENTINEL,
@@ -51,7 +51,7 @@ import {
     stripGroundedCompactionManifestTail,
     type FilesTouchedLedger,
 } from "./prompts.ts";
-import type { PreviousSummaryLookup } from "./registration.ts";
+import type { PreviousSummaryLookup, ReserveTokensLookup } from "./registration.ts";
 import {
     registerGroundedPortableSummarizer,
     type GroundedPortableSummarizerOpenRequest,
@@ -139,6 +139,8 @@ type RunDeps = {
 type CompactionRunDeps = RunDeps & {
     /** Asks other extensions for readable text standing in for the previous compaction entry's stored summary. */
     queryPreviousSummary: PreviousSummaryLookup;
+    /** Reads `reserveTokens` for whichever model the session continues with when the summary finishes. */
+    resolveReserveTokens: ReserveTokensLookup;
 };
 
 /** Runs one ordinary compaction; registration supplies the event-bus previous-summary query. */
@@ -146,6 +148,7 @@ export type GroundedCompactionRunner = (
     event: SessionBeforeCompactEvent,
     ctx: ExtensionContext,
     queryPreviousSummary: PreviousSummaryLookup,
+    resolveReserveTokens: ReserveTokensLookup,
 ) => ReturnType<typeof runGroundedCompaction>;
 
 export type GroundedPortableSummarizerDependencies = {
@@ -559,8 +562,7 @@ export async function runGroundedCompaction(
         catch (cause) { throw new RetentionError("session-state", "Compaction prompt/tool state could not be captured", [], { cause }); }
         const owner = {
             sessionId: ctx.sessionManager.getSessionId(), sessionDir: ctx.sessionManager.getSessionDir(),
-            leafId: ctx.sessionManager.getLeafId(), model: ctx.model ? { ...ctx.model } : undefined,
-            systemMessage,
+            leafId: ctx.sessionManager.getLeafId(), systemMessage,
         };
         const config = await deps.loadConfig(EXTENSION_DIR);
         enforceReading = config.enforceCompactionMandatoryReading;
@@ -612,26 +614,32 @@ export async function runGroundedCompaction(
             } : undefined,
         });
         const reserveTokens = event.preparation.settings.reserveTokens;
+        // The session may switch models while the summary is written, so each capacity check reads the selected model.
+        const continuation = (): ContinuationTarget => ({
+            contextWindow: ctx.model?.contextWindow, reserveTokens: deps.resolveReserveTokens(ctx.model),
+        });
+        const assertContinuationFits = (text: string) => remainingContinuationTokens({
+            branchEntries: event.branchEntries, projection, summary: text,
+            firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore,
+            ...continuation(),
+        });
         const finish = async (summary: Awaited<ReturnType<typeof executePreflightedSummaryBatch>>, summarizer: ResolvedSummarizer) => {
             throwIfAborted(event.signal);
-            assertCompactionOwner(owner, ctx.sessionManager, ctx.model);
+            assertCompactionOwner(owner, ctx.sessionManager);
             const summaryBody = summary.reading ? appendRequiredReading(summary.summaryBody, summary.reading) : summary.summaryBody;
             if (!retention) {
                 const text = appendReaderLedger(summaryBody, filesTouchedLedger);
-                remainingContinuationTokens({
-                    branchEntries: event.branchEntries, projection, summary: text,
-                    firstKeptEntryId: event.preparation.firstKeptEntryId, tokensBefore: event.preparation.tokensBefore,
-                    contextWindow: owner.model?.contextWindow, reserveTokens,
-                });
+                assertContinuationFits(text);
                 return buildSuccessResult(event, text, summarizer, undefined, summary.reading);
             }
             const { snapshot, sources, budget } = retention;
             const result = selectRetainedSupplement({
                 event, snapshot, sources, decisions: new Map([...sources.carriedDecisions, ...summary.decisions]),
-                summaryBody, ledger: filesTouchedLedger, budget,
+                summaryBody, ledger: filesTouchedLedger, budget, continuation: continuation(),
             });
             await publishSelectedSidecars(result.selected, event.signal);
-            assertCompactionOwner(owner, ctx.sessionManager, ctx.model);
+            assertCompactionOwner(owner, ctx.sessionManager);
+            assertContinuationFits(result.summary);
             throwIfAborted(event.signal);
             return buildSuccessResult(event, result.summary, summarizer, result.record, summary.reading);
         };
@@ -757,7 +765,9 @@ export function registerGroundedCompaction(
     registerReadingGate(pi, dependencies.loadConfig ?? loadConfig);
     registerGroundedCompactionHandlers(pi, {
         runCompaction: dependencies.runCompaction
-            ?? ((event, ctx, queryPreviousSummary) => runGroundedCompaction(event, ctx, { ...DEFAULT_DEPS, queryPreviousSummary })),
+            ?? ((event, ctx, queryPreviousSummary, resolveReserveTokens) => runGroundedCompaction(event, ctx, {
+                ...DEFAULT_DEPS, queryPreviousSummary, resolveReserveTokens,
+            })),
         runBranchSummary: dependencies.runBranchSummary ?? runGroundedBranchSummaryAugmentation,
     });
     registerGroundedPortableSummarizer(

@@ -40,7 +40,9 @@ async function harness(dir: string, manager = SessionManager.create(dir, path.jo
     };
     const factory = (pi: ExtensionAPI) => registerGroundedCompaction(pi, {
         loadConfig: deps.loadConfig,
-        runCompaction: (event, ctx, queryPreviousSummary) => runGroundedCompaction(event, ctx, { ...deps, queryPreviousSummary }),
+        runCompaction: (event, ctx, queryPreviousSummary, resolveReserveTokens) => runGroundedCompaction(event, ctx, {
+            ...deps, queryPreviousSummary, resolveReserveTokens,
+        }),
         runBranchSummary: (event, ctx) => runGroundedBranchSummaryAugmentation(event, ctx, deps),
     });
     const faux = fauxProvider({ provider: "faux", models: [{ id: "required-reading", contextWindow: 100_000 }], tokensPerSecond: 100_000 });
