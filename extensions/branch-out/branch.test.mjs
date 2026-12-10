@@ -20,7 +20,7 @@ for (const { args = '', launchFails = false, diskMissingLeaf = false, laterSibli
   { args: '--model test-model investigate the parser' },
   { launchFails: true },
   { diskMissingLeaf: true, args: '--model test-model investigate the parser' },
-  { laterSibling: true },
+  { laterSibling: true, args: '--model test-model investigate the parser' },
 ]) {
   const name = diskMissingLeaf ? 'leaf missing from disk'
     : laterSibling ? 'newer sibling on disk' : launchFails ? 'terminal failure' : args || 'no arguments';
@@ -30,11 +30,12 @@ for (const { args = '', launchFails = false, diskMissingLeaf = false, laterSibli
       const parent = SessionManager.create(dir, dir);
       const firstUser = parent.appendMessage({ role: 'user', content: 'Start working', timestamp: Date.now() });
       const parentFile = parent.getSessionFile();
+      let sideBranchMessage;
       if (laterSibling) {
         const forkPoint = parent.appendLabelChange(firstUser, 'old label');
         const activeLeaf = parent.appendCustomEntry('test-active-path', {});
         parent.branch(forkPoint);
-        parent.appendMessage({ role: 'user', content: 'Other path', timestamp: Date.now() });
+        sideBranchMessage = parent.appendMessage({ role: 'user', content: 'Other path', timestamp: Date.now() });
         parent.appendLabelChange(firstUser, 'updated label');
         parent.branch(activeLeaf);
         assert.notEqual(SessionManager.open(parentFile).getLeafId(), activeLeaf);
@@ -110,6 +111,7 @@ for (const { args = '', launchFails = false, diskMissingLeaf = false, laterSibli
       }
       if (laterSibling) {
         assert.equal(child.getLabel(firstUser), 'updated label');
+        assert.deepEqual(child.getEntry(sideBranchMessage), parent.getEntry(sideBranchMessage));
       }
       if (args) {
         const launch = child.getBranch().find(entry => entry.type === 'custom' && entry.customType === 'branch-out-launch');

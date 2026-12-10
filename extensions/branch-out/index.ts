@@ -17,6 +17,7 @@ const TERMINAL_FLAG = "branch-out-terminal"
 const STATUS_KEY = "branch-out-terminal"
 const BRANCH_LAUNCH_CUSTOM_TYPE = "branch-out-launch"
 const BRANCH_LAUNCH_APPLIED_CUSTOM_TYPE = "branch-out-launch-applied"
+const BRANCH_FORK_POINT_CUSTOM_TYPE = "branch-out-fork-point"
 const AUTO_SUBMIT_SECONDS = 10
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh"])
 const EXTENSION_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -1610,27 +1611,22 @@ function writeBranchSnapshot(
 	const header = child.getHeader()
 	if (!file || !header) throw new Error("Failed to create branched session")
 
-	// Labels are session-wide in Pi. Carry over the latest update (including a
-	// clear) for each retained target if that update lies outside the active path.
-	const branchIds = new Set(branch.map((entry) => entry.id))
-	const latestLabels = new Map<string, Extract<SessionEntry, { type: "label" }>>()
-	for (const entry of session.getEntries()) {
-		if (entry.type === "label" && branchIds.has(entry.targetId)) {
-			latestLabels.set(entry.targetId, entry)
-		}
-	}
-	const entries = [...branch]
-	let parentId = entries.at(-1)?.id ?? null
-	for (const label of latestLabels.values()) {
-		if (branchIds.has(label.id)) continue
-		entries.push({ ...label, parentId })
-		parentId = label.id
-	}
-
+	// Copy the whole tree, in file order, so the child keeps side branches and label history.
+	const entries = session.getEntries()
 	fs.writeFileSync(file, [header, ...entries].map((entry) => JSON.stringify(entry) + "\n").join(""), {
 		flag: "wx",
 		mode: 0o600,
 	})
+
+	// Pi opens a session at its last entry. When another entry follows the fork
+	// point, end the file with a marker under it so the child opens there.
+	const forkPointId = branch.at(-1)?.id
+	if (entries.at(-1)?.id !== forkPointId) {
+		const snapshot = SessionManager.open(file)
+		if (forkPointId) snapshot.branch(forkPointId)
+		else snapshot.resetLeaf()
+		snapshot.appendCustomEntry(BRANCH_FORK_POINT_CUSTOM_TYPE)
+	}
 	return file
 }
 

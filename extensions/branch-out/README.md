@@ -1,6 +1,6 @@
 # branch-out
 
-Fork the current Pi session into a split terminal pane or new tab with rotating layout policies, and with optional model and message queuing. Routing, split geometry, and focus behavior are config-driven. Inside Orca, the fork opens as a new pane in the current terminal tab and worktree.
+Fork the current Pi session into a split terminal pane or new tab with rotating layout policies, and with optional model and message queuing. Routing, split geometry, and focus behavior are config-driven. Inside Orca, the fork opens as a new pane in the current terminal tab and worktree. The child receives a copy of the parent's whole session tree, including side branches, and opens at the fork point, so `/tree` in the child can switch to any branch.
 
 ## Commands
 
@@ -19,7 +19,7 @@ See the [package documentation](../../packages/pi-branch-out/README.md#commands)
 
 The model and message arguments are optional and independent.
 
-`/branch` works while the parent is responding or running tools. The child starts with the entries on the parent's active path when you run the command, even if the session file is behind. An unfinished streamed response and later tool results are not included. The parent continues its turn.
+`/branch` works while the parent is responding or running tools. The child opens on the parent's active path as of the moment you run the command, even if the session file is behind. An unfinished streamed response and later tool results are not included. The parent continues its turn.
 
 - **`--model <query>`** — target model for the child session.  Accepts a fully qualified `provider/model-id` or a fuzzy query scoped to the current provider.  If the query does not resolve safely the child keeps the parent's model.
 - **`message`** — prefilled text in the child session's editor with a 10-second auto-submit countdown.  Typing anything or pressing `Esc` cancels the countdown; `Enter` sends immediately.

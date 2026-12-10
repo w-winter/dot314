@@ -1,6 +1,6 @@
 # branch-out for Pi (`pi-branch-out`)
 
-Fork the current Pi session into a split terminal pane or new tab with rotating layout policies, and with optional model and message queuing. Routing, split geometry, and focus behavior are config-driven. Inside Orca, the fork opens as a new pane in the current terminal tab and worktree.
+Fork the current Pi session into a split terminal pane or new tab with rotating layout policies, and with optional model and message queuing. Routing, split geometry, and focus behavior are config-driven. Inside Orca, the fork opens as a new pane in the current terminal tab and worktree. The child receives a copy of the parent's whole session tree, including side branches, and opens at the fork point, so `/tree` in the child can switch to any branch.
 
 ## Install
 
