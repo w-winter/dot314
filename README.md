@@ -161,10 +161,11 @@ These extensions are tracked in the repository but not exported by the Pi packag
 
 ### Maintained forks
 
-The original authors of these extensions have stopped developing them, so I maintain them as forks in their own repositories. Install them separately from the Pi package, and remove the upstream version first, because both register the same tools.
+I maintain these extensions as forks in their own repositories, either because their original authors stopped developing them or because my versions differ from theirs by design. Install them separately from the Pi package, and remove the upstream version first, because both register the same tools, providers or commands.
 
 | | Extension | Description | Install |
 |---|---|---|---|
+| ◐ | [pi-antigravity-acp-provider](https://github.com/w-winter/pi-antigravity-acp-provider) (upstream: [zacbemis](https://github.com/zacbemis/pi-antigravity-acp-provider)) | Gemini 4 and Claude models from a Google Antigravity plan in Pi, on Apple silicon macOS. Runs on Google's `agy acp` CLI rather than upstream's default standalone ACP server, and adds continuing forks, `/tree` branches and compacted sessions from Antigravity's own conversation records, a context check that lets Pi compact before Antigravity does, Pi tool calls of up to 60 minutes, steering within a running turn, and settings that discourage, deny or remove Antigravity's built-in tools | `pi install git:github.com/w-winter/pi-antigravity-acp-provider` |
 | ◐ | [pi-interactive-subagents](https://github.com/w-winter/pi-interactive-subagents) (upstream: [HazAT](https://github.com/HazAT/pi-interactive-subagents)) | Spawn, orchestrate, and manage async subagent sessions in multiplexer panes while the main agent keeps working. Adds Orca support, conversation profiles, file attachments, recovery of subagent runs after the parent restarts, and reports of child sessions blocked on a dialog | `pi install git:github.com/w-winter/pi-interactive-subagents` |
 | ◐ | [pi-tool-display](https://github.com/w-winter/pi-tool-display) (upstream: [MasuRii](https://github.com/MasuRii/pi-tool-display)) | Compact tool call rendering with diff visualization. Adds compact native codemode output, bash commands shown on one row, and an aggregate layout that folds each run's tool calls into one summary | `pi install git:github.com/w-winter/pi-tool-display` |
 

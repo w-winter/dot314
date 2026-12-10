@@ -259,6 +259,15 @@
   - Uses bridge-owned, trust-scoped `systemPrompt` settings for replacing the base prompt, optionally naming the active model, and preserving Pi-managed project context and skills
   - Removes upstream's selective prompt-forwarding controls, enables strict MCP configuration for every query, and loads none of Claude Code's filesystem settings by default unless connectors are enabled
 
+- ◐ [`pi-antigravity-acp-provider`](https://github.com/w-winter/pi-antigravity-acp-provider) ([README](https://github.com/w-winter/pi-antigravity-acp-provider#readme)) (upstream: [Zac Bemis's `zacbemis/pi-antigravity-acp-provider`](https://github.com/zacbemis/pi-antigravity-acp-provider))
+  - Kept in its own repository, outside this package: install it with `pi install git:github.com/w-winter/pi-antigravity-acp-provider`, after removing upstream's `npm:pi-antigravity-acp-provider`, because both register the `antigravity-acp` provider and the `/antigravity-acp` command
+  - Routes `antigravity-acp/*` models (Gemini 4 Hydrogen, Neon and Carbon, and Antigravity's Claude models) through Google's official `agy acp` CLI, signed in with the account `agy` uses, while Pi keeps its terminal interface, tools, session tree and compaction
+  - Continues forks, `/tree` branches, compacted sessions and reopened sessions from Antigravity's own conversation records, instead of starting a new conversation and replaying Pi's history as text
+  - Reports a 492,000-token context window and checks every prompt and set of tool results against it, so Pi compacts before Antigravity replaces the history with its own summary
+  - Gives Pi tool calls up to 60 minutes instead of Antigravity's 180-second limit, and delivers a message sent during a Pi tool call with that tool's result, in the same turn
+  - By default asks the model to prefer Pi's tools over Antigravity's built-in ones (`nativeTools: "preferMcp"`); `"blocked"` denies the built-in tools and `"none"` removes them
+  - Runs only on Apple silicon macOS with the `agy` release it was tested against. Upstream also supports Linux, Intel macOS and Windows through Google's standalone ACP server
+
 - ◐ [`image-url-broker/`](image-url-broker/) ([README](image-url-broker/README.md)) (design source: [can1357/oh-my-pi blob broker](https://github.com/can1357/oh-my-pi/tree/main/packages/coding-agent/src/blob-broker))
   - Publishes JPEG, PNG, GIF, and WebP data to a configured static HTTPS directory and replaces repeated inline base64 in supported Anthropic and OpenAI provider requests with content-addressed URLs
   - Keeps ordinary base64 image data in Pi sessions and retries a failed Codex URL request once with inline image data
