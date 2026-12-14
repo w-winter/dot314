@@ -214,7 +214,7 @@ The Pi package does not export skills.  See [skills/README.markdown](skills/READ
 | ● | `prose-review/` | |
 | ● | `rp/` |  |
 | ● | `rp-deep-build/` | Requires [pi-codex-goal](https://github.com/fitchmultz/pi-codex-goal) |
-| ◐ | `text-search/` | |
+| ● | `session-retrieval/` | |
 
 ## Scripts
 
@@ -225,3 +225,5 @@ Standalone scripts and hooks (not part of the Pi package). See [scripts/README.m
 | ● | [`agy-grounded-compaction/`](scripts/agy-grounded-compaction/) | Antigravity CLI `PreInvocation` hook that runs `grounded-compaction` through `pi` and injects the summary plus deduplicated verbatim user messages after native compaction |
 | ● | [`agy-session-ask/`](scripts/agy-session-ask/) | CLI (`lineage` and `ask`) for querying Antigravity CLI transcripts (with stitched parent-fork history) and Pi session files through `pi` |
 | ● | [`pi-package-prepack.mjs`](scripts/pi-package-prepack.mjs) | Prepack helper for standalone npm packages under `packages/` that copies extension sources and blocks accidental packaging of local JSON configs |
+| ● | [`session-index/`](scripts/session-index/) | Incremental SQLite WAL + FTS5 indexer and BM25 search CLI for Pi, Claude Code, Codex, and Antigravity sessions, attachable read-only from DuckDB |
+| ● | [`session-view/`](scripts/session-view/) | Multi-format diagnostic viewer for Pi, Claude Code, Codex, Antigravity, and RepoPrompt session logs (prose-only by default, opt-in tool calls and results) |

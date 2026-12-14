@@ -20,3 +20,12 @@
 - ● [`pi-package-prepack.mjs`](pi-package-prepack.mjs)
   - Build-time `prepack` helper invoked by standalone npm packages under [`packages/`](../packages/) according to each package's `dot314Prepack` field in `package.json`
   - Cleans declared output paths inside the package directory, copies the source files listed in `dot314Prepack.copy`, and aborts publishing if any non-example `.json` file appears under `extensions/` unless explicitly listed in `dot314Prepack.allowJson`
+
+- ● [`session-index/`](session-index/)
+  - Incremental SQLite WAL + FTS5 indexer and BM25 search CLI (`session-index`) covering Pi, Claude Code, Codex, and Antigravity (`agy`) sessions in `~/.cache/session-index/sessions.sqlite`
+  - Indexes user and assistant prose, branch summaries, compaction summaries, compressed `parent_id` tree pointers, and bounded tool-call metadata (tool name, target, error status, result byte size, error excerpt, and source JSONL line number)
+  - Supports identifier-safe phrase search, parenthesized `OR` groups, role/agent/project/model/date/tool filters, branch-aware `context --branch` lookup, and concurrent read-only DuckDB `ATTACH (TYPE sqlite, READ_ONLY)` analytics
+
+- ● [`session-view/`](session-view/)
+  - Multi-format session log viewer (`session-view`) dispatching to dedicated extractors for Pi, Claude Code, Codex, Antigravity (`agy`), and RepoPrompt `AgentSession-*.json` files
+  - Renders prose-only by default and supports `--include-tool-calls`, `--include-tool-results`, `--latest`, `--path`, and UUID prefix resolution

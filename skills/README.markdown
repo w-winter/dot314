@@ -16,12 +16,5 @@
 - ● [`prose-review/`](prose-review/)
   - Post-hoc review of docs, comments, and prompts (user-facing or agent-facing) for the curse-of-knowledge failure mode: models write as if the reader shares their context window, leaking local jargon, plan/changelog language, and orphaned deixis, while omitting definitions and grounding a cold reader needs. Names the intended reader per file, then fixes leakage and omission directly.
 
-- ◐ [`text-search/`](text-search/)
-  - Search indexed text corpora (sessions, docs, logs) using qmd. Use instead of grep.
-  - Contents:
-    - [`SKILL.md`](text-search/SKILL.md)
-    - [`scripts/session-view`](text-search/scripts/session-view) — dispatcher for token-lightweight session views (auto-detects format, prose-only by default; opt in to full tool calls/results)
-    - [`scripts/analyze-sessions.sh`](text-search/scripts/analyze-sessions.sh) — time-window filtering + aggregation/reporting
-    - [`scripts/pi-session-extract-with-tools.py`](text-search/scripts/pi-session-extract-with-tools.py) — extract Pi sessions with tool calls
-    - [`scripts/codex-session-extract-with-tools.py`](text-search/scripts/codex-session-extract-with-tools.py) — extract Codex sessions with tool calls
-    - [`scripts/claude-session-extract-with-tools.py`](text-search/scripts/claude-session-extract-with-tools.py) — extract Claude Code sessions with tool calls
+- ● [`session-retrieval/`](session-retrieval/)
+  - Search and inspect past local agent sessions (Pi, Claude Code, Codex, Antigravity) through [`scripts/session-index/`](../scripts/session-index/) (SQLite WAL + FTS5 BM25 search and branch-aware context lookup) and [`scripts/session-view/`](../scripts/session-view/) (raw tool-call and tool-result recovery).
