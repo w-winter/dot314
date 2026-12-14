@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.8]
+
+### Fixed
+
+- The npm package now includes the range selection, preview layouts and keybinding help described in 0.3.7.
+
 ## [0.3.7] - 2026-11-20
 
 ### Added

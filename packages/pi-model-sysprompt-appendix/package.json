@@ -1,6 +1,6 @@
 {
   "name": "pi-model-sysprompt-appendix",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Add model-specific content to Pi system prompt as a model_context section",
   "keywords": ["pi-package", "pi", "pi-coding-agent"],
   "license": "MIT",

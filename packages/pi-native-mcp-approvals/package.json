@@ -1,6 +1,6 @@
 {
   "name": "pi-native-mcp-approvals",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Configurable per-call approvals for Pi's native MCP tools, including scripted calls",
   "keywords": ["pi-package", "pi", "pi-coding-agent", "mcp", "permissions"],
   "license": "MIT",

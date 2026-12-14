@@ -21,6 +21,20 @@
   - Build-time `prepack` helper invoked by standalone npm packages under [`packages/`](../packages/) according to each package's `dot314Prepack` field in `package.json`
   - Cleans declared output paths inside the package directory, copies the source files listed in `dot314Prepack.copy`, and aborts publishing if any non-example `.json` file appears under `extensions/` unless explicitly listed in `dot314Prepack.allowJson`
 
+- ● [`pack-pi-packages.mjs`](pack-pi-packages.mjs)
+  - Runs `npm pack` in each standalone package directory, checks that the tarball contains every declared Pi entrypoint, and compares each file listed in `dot314Prepack.copy` with its source. It also rejects undeclared files under `extensions/`.
+  - Each package has a local `.npmrc` that enables lifecycle scripts in that directory. This lets `prepack` refresh the source files even when your user configuration sets `ignore-scripts=true`.
+
+  To prepare a release, commit the source and version changes, then run these commands from the repository root with Node.js 24, npm, Git and tar. Build from a fresh export so local Pi settings and generated files from previous releases stay out of the tarballs.
+
+  ```bash
+  build=$(mktemp -d)
+  git archive HEAD | tar -xf - -C "$build"
+  node --test "$build/scripts/pack-pi-packages.mjs"
+  ```
+
+  If the test runner reports zero failures, choose the package and version to release from `ls "$build"/*.tgz`. Run `npm publish "$build/<name>-<version>.tgz"` with that filename. Publishing from a directory would repack the files after verification.
+
 - ● [`session-index/`](session-index/)
   - Incremental SQLite WAL + FTS5 indexer and BM25 search CLI (`session-index`) covering Pi, Claude Code, Codex, and Antigravity (`agy`) sessions in `~/.cache/session-index/sessions.sqlite`
   - Indexes user and assistant prose, branch summaries, compaction summaries, compressed `parent_id` tree pointers, and bounded tool-call metadata (tool name, target, error status, result byte size, error excerpt, and source JSONL line number)

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.8]
+
+### Fixed
+
+- The npm package now includes the Code and Notebook Mode integration described in 0.9.6.
+
 ## [0.9.6] - 2026-09-03
 
 ### Added
