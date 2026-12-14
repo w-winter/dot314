@@ -16333,7 +16333,7 @@ function extractUserPrompt(messages) {
 function extractUserPromptBlocks(messages) {
   const parts = promptParts(messages);
   if (!parts) return null;
-  let hasImage = false;
+  let needsBlocks = false;
   const blocks = [];
   for (let partIndex = 0; partIndex < parts.length; partIndex++) {
     const content = parts[partIndex];
@@ -16347,8 +16347,11 @@ function extractUserPromptBlocks(messages) {
       continue;
     }
     debug(`extractUserPromptBlocks: ${content.length} blocks, types=${content.map((b) => b.type).join(",")}`);
+    let textPieces = 0;
     for (const block of content) {
       if (block.type === "text" && block.text) {
+        if (block.text.trim()) textPieces++;
+        if (textPieces > 1) needsBlocks = true;
         blocks.push({ type: "text", text: block.text });
       } else if (block.type === "image") {
         debug(`image block: mimeType=${block.mimeType}, data length=${(block.data ?? "").length}, keys=${Object.keys(block).join(",")}`);
@@ -16356,7 +16359,7 @@ function extractUserPromptBlocks(messages) {
           debug(`image block missing data or mimeType, skipping`);
           continue;
         }
-        hasImage = true;
+        needsBlocks = true;
         blocks.push({
           type: "image",
           source: { type: "base64", media_type: block.mimeType, data: block.data }
@@ -16364,7 +16367,7 @@ function extractUserPromptBlocks(messages) {
       }
     }
   }
-  return hasImage ? blocks : null;
+  return needsBlocks ? blocks : null;
 }
 
 // src/models.ts
@@ -52815,8 +52818,8 @@ function sameContent(native, candidates) {
   });
 }
 function promptForm(messages) {
-  const blocks = messages.some((message) => Array.isArray(message.content) && message.content.some((block) => isObject3(block) && block.type === "image")) ? extractUserPromptBlocks(messages) : null;
-  return blocks ?? extractUserPrompt(messages);
+  const blocks = extractUserPromptBlocks(messages);
+  return Boolean(blocks) ? blocks : extractUserPrompt(messages);
 }
 function deliveredResultForm(message, toolName) {
   if (message.isError === true) return failedToolResultText(message.content);

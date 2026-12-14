@@ -147,10 +147,8 @@ function sameContent(native: unknown, candidates: unknown[]): boolean {
 /** Pi user messages as the bridge sends them as one query's prompt
  *  (user-prompt.ts, as index.ts startFreshQuery calls it). */
 function promptForm(messages: PiMessage[]): unknown {
-	const blocks = messages.some((message) => Array.isArray(message.content) && (message.content as unknown[]).some((block) => isObject(block) && block.type === "image"))
-		? extractUserPromptBlocks(messages)
-		: null;
-	return blocks ?? extractUserPrompt(messages);
+	const blocks = extractUserPromptBlocks(messages);
+	return Boolean(blocks) ? blocks : extractUserPrompt(messages);
 }
 
 /** A Pi tool result as the MCP handler delivered it to Claude Code

@@ -23,9 +23,8 @@ import { UserMessageLedger } from "./user-message-ledger.ts";
 import type { OriginalToolInput } from "./original-tool-inputs.ts";
 
 /** A mid-query user run captured for replay after the active query ends.
- *  `text` is the joined text form (previews, and the replay prompt when no
- *  image blocks were captured). `blocks` is present when the run carried
- *  images — the replay must send the blocks or the images are silently lost. */
+ *  `text` is the joined preview. Send `blocks` when present to preserve images
+ *  and text boundaries within each user message. */
 export interface DeferredUserMessage {
 	text: string;
 	blocks?: ContentBlockParam[];

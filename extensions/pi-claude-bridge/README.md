@@ -99,6 +99,8 @@ A rebuild copies verified matching records from Claude Code's transcript into th
 
 A forked Pi session can copy a verified prefix of its parent's Claude transcript into a separate transcript in the child's working directory. Rebuilds retain re-encoded images when saved originals verify their content, and retain calls Claude Code answered itself. If Claude gives no model response on a retry after an unanswered attempt, the bridge stops automatic retries and suggests `/compact`.
 
+Pi can send a message as several text blocks, for example a shared brief and a separate task. The bridge preserves those blocks in the live prompt, steering messages and rebuilt history.
+
 When Pi retries a failed reply to completed tool results, Claude continues from those results. One-shot requests, such as conversation summaries, use separate execution state and leave the main conversation intact.
 
 At query startup, the provider's `cacheRetention` stream option selects no cache (`"none"`), five minutes (`"short"`) or one hour (`"long"`). Pi's compaction and branch-summary requests select `"none"`. Requests that omit the option use Claude Code's cache policy. Cache-control environment variables inherited from Pi still apply, including `DISABLE_PROMPT_CACHING` and `FORCE_PROMPT_CACHING_5M`.

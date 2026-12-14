@@ -189,8 +189,7 @@ export interface DeferredUserReplayPlan {
 	// null when there is nothing usable to replay (no fresh users, or all-empty
 	// text with no image blocks).
 	prompt: string | null;
-	// Present when the run carries image blocks — the replay must send these
-	// (via wrapPromptStream) or the images are silently lost.
+	// Send blocks for images and multipart text.
 	blocks: ContentBlockParam[] | null;
 	// Indexes of the fresh user messages the prompt/blocks were built from.
 	freshIndexes: number[];
@@ -250,8 +249,7 @@ async function* wrapPromptStream(content: string | ContentBlockParam[]): AsyncIt
 	};
 }
 
-/** A query's prompt: images need blocks, and a slash-led text needs a
- *  streamed message to carry `client_composed` (slashLed). */
+/** Images and multipart text use blocks. Slash-led text needs `client_composed`. */
 function queryPrompt(text: string, blocks: ContentBlockParam[] | null | undefined): string | AsyncIterable<SDKUserMessage> {
 	return blocks || slashLed(text) ? wrapPromptStream(blocks ?? text) : text;
 }

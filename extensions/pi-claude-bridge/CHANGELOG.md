@@ -14,6 +14,8 @@ Notable changes to this fork, newest first. The fork has no version numbers yet,
 
 - Adapted nicobailon's gateway fix for both direct and managed accounts. Claude Code settings could restore a gateway URL or API credential after the bridge removed it from the environment. The bridge now enforces the same routing restrictions in SDK settings and isolates the account probe from filesystem settings.
 
+- Adapted nicobailon's multipart prompt fix. A message's text blocks now reach Claude separately instead of being joined with extra newlines. A later block that starts with `/` stays ordinary text.
+
 ## 2026-11-09
 
 ### Fixed

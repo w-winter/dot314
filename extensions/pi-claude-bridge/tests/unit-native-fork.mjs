@@ -251,6 +251,20 @@ describe("a same-account rebuild forks Claude Code's transcript", () => {
 		], "then only Pi's aborted turn");
 	});
 
+	it("keeps the native prefix through a batch containing a multipart message", async () => {
+		const old = writeOldTranscript(claudeDir, { prompt2: NOTICE_2 });
+		const parts = [{ type: "text", text: "First" }, { type: "text", text: " second" }];
+		const prompt = old.records.find(r => r.message?.content?.[0]?.text === NOTICE_2);
+		prompt.message.content = [...parts, { type: "text", text: "\n\n" }, { type: "text", text: NOTICE_2 }];
+		writeFileSync(old.path, old.records.map(JSON.stringify).join("\n") + "\n");
+		setSharedSession({ sessionId: OLD, cursor: 5, cwd, needsRebuild: true, rebuildReason: "abort", forceRotate: true });
+		const priors = piPriors({ prompt2: [user(parts), NOTICE_2] });
+		const result = await syncSharedSession([...priors, user("next")], cwd, TOOL_NAMES, MODEL_ID, undefined, { customToolNameToPi: PI_TOOL_NAMES });
+		assert.equal(result.sync.forked, 8);
+		const copied = sessionRecords(result.sessionId).find(r => r.forkedFrom?.messageUuid === prompt.uuid);
+		assert.deepEqual(copied.message.content, prompt.message.content);
+	});
+
 	it("forks past a prompt whose run holds a reply cut off by Esc", async () => {
 		const old = writeOldTranscript(claudeDir, { prompt2: `${NOTICE_1}\n\n[Request interrupted by user]\n\n${NOTICE_2}` });
 		setSharedSession({ sessionId: OLD, cursor: 5, cwd, needsRebuild: true, rebuildReason: "abort", forceRotate: true });

@@ -227,6 +227,17 @@ it("still defers a steer from a text-only callback to a continuation", async () 
 	assert.deepEqual(prompts, ["TEXT-STEER"]);
 });
 
+it("keeps a steer's text blocks separate and treats a slash-led piece as text", async () => {
+	const observed = installFakeClaudeCode([["t1"]]);
+	const start = [system, user("start")];
+	const first = await startToolTurn(start);
+	const pieces = [{ type: "text", text: "Check this path:" }, { type: "text", text: "/tmp/example" }];
+	await collect(streamClaudeAgentSdk(model, { messages: [...start, first, toolResult("t1"), user(pieces)] }, { sessionId: LANE }));
+	assert.deepEqual(observed.inputs[0].message.content, pieces);
+	assert.equal(observed.inputs[0].client_composed, true);
+	assert.equal(observed.results.t1, "result t1");
+});
+
 it("sends an image steer as blocks", async () => {
 	const observed = installFakeClaudeCode([["t1"]]);
 	const start = [system, user("start")];
@@ -247,7 +258,7 @@ it("sends a steer that starts with a slash as client-composed, so Claude Code do
 	assert.equal(observed.results.t1, "result t1");
 });
 
-it("sends a prompt that starts with a slash as client-composed, so Claude Code does not run it as its own command", async () => {
+it("delivers slash-led text, plain strings and multipart prompts in consecutive queries", async () => {
 	const prompts = [];
 	__testSetSdkQueryFactory(({ prompt }) => ({
 		async *[Symbol.asyncIterator]() {
@@ -262,10 +273,14 @@ it("sends a prompt that starts with a slash as client-composed, so Claude Code d
 	}));
 	const start = [system, user("/review this")];
 	const reply = terminals(await collect(streamClaudeAgentSdk(model, { messages: start }, { sessionId: LANE })))[0].message;
-	await collect(streamClaudeAgentSdk(model, { messages: [...start, reply, user("hello")] }, { sessionId: LANE }));
+	const pieces = [{ type: "text", text: "Brief\n" }, { type: "text", text: "Task" }];
+	const marked = [{ ...pieces[0], cacheControl: { type: "ephemeral" } }, pieces[1]];
+	const second = terminals(await collect(streamClaudeAgentSdk(model, { messages: [...start, reply, user("hello")] }, { sessionId: LANE })))[0].message;
+	await collect(streamClaudeAgentSdk(model, { messages: [...start, reply, user("hello"), second, user(marked)] }, { sessionId: LANE }));
 	assert.deepEqual(prompts, [
 		{ type: "user", message: { role: "user", content: "/review this" }, parent_tool_use_id: null, client_composed: true },
 		"hello",
+		{ type: "user", message: { role: "user", content: pieces }, parent_tool_use_id: null },
 	]);
 });
 

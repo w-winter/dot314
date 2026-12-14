@@ -68,14 +68,12 @@ export function extractUserPrompt(messages: Context["messages"]): string | null 
 	return parts.map((content) => typeof content === "string" ? content : messageContentToText(content) || "").join("\n\n");
 }
 
-/** Combine consecutive user messages as ContentBlockParam[] while preserving images.
- *  Returns null if no images — caller should fall back to the string prompt.
- *  Same N-into-1 merge as extractUserPrompt (see its comment for why). */
+/** Return blocks for images and multipart text. A single text per message uses the string prompt. */
 export function extractUserPromptBlocks(messages: Context["messages"]): ContentBlockParam[] | null {
 	const parts = promptParts(messages);
 	if (!parts) return null;
 
-	let hasImage = false;
+	let needsBlocks = false;
 	const blocks: ContentBlockParam[] = [];
 	for (let partIndex = 0; partIndex < parts.length; partIndex++) {
 		const content = parts[partIndex];
@@ -89,8 +87,11 @@ export function extractUserPromptBlocks(messages: Context["messages"]): ContentB
 			continue;
 		}
 		debug(`extractUserPromptBlocks: ${content.length} blocks, types=${content.map((b: any) => b.type).join(",")}`);
+		let textPieces = 0;
 		for (const block of content) {
 			if (block.type === "text" && block.text) {
+				if (block.text.trim()) textPieces++;
+				if (textPieces > 1) needsBlocks = true;
 				blocks.push({ type: "text", text: block.text });
 			} else if (block.type === "image") {
 				debug(`image block: mimeType=${(block as any).mimeType}, data length=${((block as any).data ?? "").length}, keys=${Object.keys(block).join(",")}`);
@@ -98,7 +99,7 @@ export function extractUserPromptBlocks(messages: Context["messages"]): ContentB
 					debug(`image block missing data or mimeType, skipping`);
 					continue;
 				}
-				hasImage = true;
+				needsBlocks = true;
 				blocks.push({
 					type: "image",
 					source: { type: "base64", media_type: block.mimeType as Base64ImageSource["media_type"], data: block.data },
@@ -106,5 +107,5 @@ export function extractUserPromptBlocks(messages: Context["messages"]): ContentB
 			}
 		}
 	}
-	return hasImage ? blocks : null;
+	return needsBlocks ? blocks : null;
 }
