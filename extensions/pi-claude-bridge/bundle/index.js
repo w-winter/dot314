@@ -15554,9 +15554,14 @@ function credentialCandidatePaths(env = process.env) {
   }
   return paths;
 }
+var oauthAccount = external_exports.object({
+  organizationUuid: external_exports.string().trim().min(1),
+  accountUuid: external_exports.string().trim().min(1).optional(),
+  emailAddress: external_exports.string().trim().min(1).optional()
+});
 function resolveClaudeOAuth(readFile, env = process.env) {
   let accessToken;
-  let organizationUuid;
+  let account;
   for (const path of credentialCandidatePaths(env)) {
     const raw = readFile(path);
     if (!raw) continue;
@@ -15567,11 +15572,13 @@ function resolveClaudeOAuth(readFile, env = process.env) {
       continue;
     }
     accessToken ??= nonEmptyString(parsed?.claudeAiOauth?.accessToken);
-    organizationUuid ??= nonEmptyString(parsed?.oauthAccount?.organizationUuid);
-    if (accessToken && organizationUuid) break;
+    if (!Boolean(account) && Boolean(parsed)) {
+      const identity = oauthAccount.safeParse(parsed.oauthAccount);
+      if (identity.success) account = identity.data;
+    }
+    if (accessToken && Boolean(account)) return { accessToken, ...account };
   }
-  if (!accessToken || !organizationUuid) return void 0;
-  return { accessToken, organizationUuid };
+  return void 0;
 }
 function nonEmptyString(value) {
   return typeof value === "string" && value.trim() ? value.trim() : void 0;
@@ -52546,13 +52553,14 @@ function spawnClaudeCodeWithDiagnostics(options) {
 }
 
 // src/connector-runtime.ts
+import { createHmac } from "node:crypto";
 import { readFileSync as nodeReadFileSync } from "node:fs";
 
 // src/connector-cache.ts
 import { createHash as createHash4 } from "node:crypto";
 import { mkdirSync as mkdirSync4, readFileSync as readFileSync6, writeFileSync as writeFileSync2 } from "node:fs";
 import { dirname as dirname6, join as join9 } from "node:path";
-var CACHE_VERSION = 2;
+var CACHE_VERSION = 3;
 var MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
 function scopeKeyFor(claudeConfigDir) {
   return claudeConfigDir?.trim() || "<default>";
@@ -52567,7 +52575,7 @@ function connectorCachePath(scopeKey = connectorCacheScopeKey()) {
   const digest = connectorCacheScopeDigest(scopeKey).slice(0, 16);
   return join9(piUserDir(), "connector-cache", `${digest}.json`);
 }
-function readCachedConnectors(scopeKey = connectorCacheScopeKey(), now = Date.now()) {
+function readCachedConnectors(scopeKey, login, now = Date.now()) {
   let raw;
   try {
     raw = readFileSync6(connectorCachePath(scopeKey), "utf8");
@@ -52581,7 +52589,7 @@ function readCachedConnectors(scopeKey = connectorCacheScopeKey(), now = Date.no
     debug(`connector-cache: corrupt cache ${connectorCachePath(scopeKey)}:`, error51 instanceof Error ? error51.message : String(error51));
     return void 0;
   }
-  if (parsed?.version !== CACHE_VERSION) return void 0;
+  if (parsed?.version !== CACHE_VERSION || parsed.login !== login) return void 0;
   if (parsed?.scope !== connectorCacheScopeDigest(scopeKey)) return void 0;
   const savedAt = typeof parsed?.savedAt === "number" ? parsed.savedAt : 0;
   if (!savedAt || now - savedAt > MAX_AGE_MS || savedAt > now) return void 0;
@@ -52591,14 +52599,14 @@ function readCachedConnectors(scopeKey = connectorCacheScopeKey(), now = Date.no
   );
   return connectors.length > 0 ? connectors : void 0;
 }
-function writeCachedConnectors(connectors, scopeKey = connectorCacheScopeKey(), now = Date.now()) {
+function writeCachedConnectors(connectors, scopeKey, login, now = Date.now()) {
   if (!Array.isArray(connectors) || connectors.length === 0) return false;
   const path = connectorCachePath(scopeKey);
   try {
     mkdirSync4(dirname6(path), { recursive: true, mode: 448 });
     writeFileSync2(
       path,
-      JSON.stringify({ version: CACHE_VERSION, scope: connectorCacheScopeDigest(scopeKey), savedAt: now, connectors }),
+      JSON.stringify({ version: CACHE_VERSION, scope: connectorCacheScopeDigest(scopeKey), login, savedAt: now, connectors }),
       { mode: 384 }
     );
     return true;
@@ -52616,80 +52624,75 @@ function readCredentialFile(path) {
     return void 0;
   }
 }
-var connectorServerCache = /* @__PURE__ */ new Map();
-var connectorServerPending = /* @__PURE__ */ new Set();
-var connectorServerFailureAt = /* @__PURE__ */ new Map();
+var inventories = /* @__PURE__ */ new Map();
 var CONNECTOR_PRIME_TIMEOUT_MS = 1e4;
 var CONNECTOR_PRIME_FAILURE_COOLDOWN_MS = 6e4;
-function connectorScopeKey(claudeConfigDir = process.env.CLAUDE_CONFIG_DIR) {
-  return scopeKeyFor(claudeConfigDir);
-}
 function connectorCredentialEnv(claudeConfigDir = process.env.CLAUDE_CONFIG_DIR) {
   const env = { ...process.env };
   if (claudeConfigDir?.trim()) env.CLAUDE_CONFIG_DIR = claudeConfigDir.trim();
   else delete env.CLAUDE_CONFIG_DIR;
   return env;
 }
-function primeConnectorServers(claudeConfigDir, overrides = {}) {
-  const key = connectorScopeKey(claudeConfigDir);
-  if (connectorServerCache.has(key) || connectorServerPending.has(key)) return;
-  const now = overrides.now ?? Date.now;
-  const cooldownMs = overrides.failureCooldownMs ?? CONNECTOR_PRIME_FAILURE_COOLDOWN_MS;
-  const failedAt = connectorServerFailureAt.get(key);
-  if (failedAt !== void 0 && now() - failedAt < cooldownMs) {
-    debug("connectors: prime cooling down after failure; declaring none until retry window opens");
-    return;
-  }
-  connectorServerPending.add(key);
-  void (async () => {
-    let failed = false;
-    try {
-      const credentials = resolveClaudeOAuth(readCredentialFile, connectorCredentialEnv(claudeConfigDir));
-      if (!credentials) {
-        debug("connectors: no OAuth credentials; declaring none (will retry)");
-        return;
-      }
-      const inventory = await listAccountConnectors({
-        credentials,
-        // A hung inventory request must not outlive the deadline: the abort
-        // surfaces as `ok: false` and takes the cooldown path below.
-        signal: AbortSignal.timeout(overrides.timeoutMs ?? CONNECTOR_PRIME_TIMEOUT_MS)
-      });
-      if (!inventory.ok) {
-        failed = true;
-        debug(`connectors: inventory failed (${inventory.reason}); declaring none (will retry after cooldown)`);
-        return;
-      }
-      const servers = connectorMcpServers(inventory);
-      debug(
-        `connectors: declaring ${Object.keys(servers).length} of ${inventory.connectors.length} installed`,
-        Object.keys(servers).join(", ") || "none"
-      );
-      connectorServerCache.set(key, servers);
-      connectorServerFailureAt.delete(key);
-      if (writeCachedConnectors(inventory.connectors, key)) {
-        debug(`connectors: cached ${inventory.connectors.length} entries`);
-      }
-    } catch (error51) {
-      failed = true;
-      debug("connectors: declaration lookup threw; declaring none (will retry after cooldown)", error51);
-    } finally {
-      if (failed) connectorServerFailureAt.set(key, now());
-      connectorServerPending.delete(key);
-    }
-  })();
+function loginDigest(credentials) {
+  const { accessToken, organizationUuid, accountUuid, emailAddress } = credentials;
+  return createHmac("sha256", accessToken).update(JSON.stringify(["connector-inventory", organizationUuid, accountUuid, emailAddress])).digest("hex");
 }
-function connectorServersSnapshot(claudeConfigDir) {
-  const key = connectorScopeKey(claudeConfigDir);
-  const ready = connectorServerCache.get(key);
-  if (ready) return ready;
-  primeConnectorServers(claudeConfigDir);
-  const cached2 = readCachedConnectors(key);
-  if (!cached2) return {};
-  const servers = connectorMcpServers({ ok: true, complete: true, connectors: cached2 });
-  if (Object.keys(servers).length === 0) return {};
-  debug(`connectors: turn-1 declarations from cache \u2014 ${Object.keys(servers).join(", ")}`);
-  return servers;
+async function refreshInventory(scope, env, credentials, pending, { now = Date.now, timeoutMs = CONNECTOR_PRIME_TIMEOUT_MS }) {
+  const { login } = pending;
+  try {
+    const inventory = await listAccountConnectors({ credentials, signal: AbortSignal.timeout(timeoutMs) });
+    if (inventories.get(scope) !== pending) return;
+    const current = resolveClaudeOAuth(readCredentialFile, env);
+    if (!Boolean(current) || loginDigest(current) !== login) {
+      inventories.delete(scope);
+      debug("connectors: discarded inventory after a login change");
+      return;
+    }
+    if (!inventory.ok) {
+      inventories.set(scope, { status: "failed", login, at: now() });
+      debug("connectors: inventory request failed, waiting before retry");
+      return;
+    }
+    const servers = connectorMcpServers(inventory);
+    inventories.set(scope, { status: "ready", login, servers });
+    writeCachedConnectors(inventory.connectors, scope, login);
+    debug("connectors: refreshed inventory", { count: Object.keys(servers).length });
+  } catch (error51) {
+    if (inventories.get(scope) !== pending) return;
+    inventories.set(scope, { status: "failed", login, at: now() });
+    debug("connectors: inventory lookup failed", error51 instanceof Error ? error51.name : "unknown");
+  }
+}
+function inventoryFor(claudeConfigDir, overrides) {
+  const env = connectorCredentialEnv(claudeConfigDir);
+  const scope = connectorCacheScopeKey(env);
+  const credentials = resolveClaudeOAuth(readCredentialFile, env);
+  if (!Boolean(credentials)) {
+    inventories.delete(scope);
+    return void 0;
+  }
+  const login = loginDigest(credentials);
+  const state = inventories.get(scope);
+  if (Boolean(state) && state.login === login) {
+    if (state.status !== "failed") return state;
+    const now = overrides.now ?? Date.now;
+    if (now() - state.at < (overrides.failureCooldownMs ?? CONNECTOR_PRIME_FAILURE_COOLDOWN_MS)) return state;
+  }
+  const pending = { status: "pending", login };
+  inventories.set(scope, pending);
+  void refreshInventory(scope, env, credentials, pending, overrides);
+  return pending;
+}
+function primeConnectorServers(claudeConfigDir, overrides = {}) {
+  inventoryFor(claudeConfigDir, overrides);
+}
+function connectorServersSnapshot(claudeConfigDir = process.env.CLAUDE_CONFIG_DIR) {
+  const state = inventoryFor(claudeConfigDir, {});
+  if (!Boolean(state)) return {};
+  if (state.status === "ready") return state.servers;
+  const cached2 = readCachedConnectors(scopeKeyFor(claudeConfigDir), state.login);
+  if (!Boolean(cached2)) return {};
+  return connectorMcpServers({ ok: true, complete: true, connectors: cached2 });
 }
 
 // src/session-persistence.ts

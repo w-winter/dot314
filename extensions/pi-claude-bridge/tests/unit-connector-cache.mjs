@@ -26,12 +26,13 @@ function withStateDir(fn) {
 	}
 }
 
+const login = scopeDigest("fixture login");
 const SLACK = { name: "Slack", installedServerId: "id-slack", installState: "connected" };
 
 test("round-trips across processes: what one run writes, a cold run reads", () => {
 	withStateDir(() => {
-		assert.equal(writeCachedConnectors([SLACK], "/scope/a"), true);
-		const read = readCachedConnectors("/scope/a");
+		assert.equal(writeCachedConnectors([SLACK], "/scope/a", login), true);
+		const read = readCachedConnectors("/scope/a", login);
 		assert.deepEqual(read, [SLACK]);
 		// And it must survive the same derivation the live path uses.
 		assert.deepEqual(
@@ -45,15 +46,15 @@ test("scopes are isolated — one account never reads another's connectors", () 
 	// The org UUID is ignored by the inventory API; only the credential selects
 	// the account. A shared cache entry would hand over the wrong account's list.
 	withStateDir(() => {
-		writeCachedConnectors([SLACK], "/scope/a");
-		assert.equal(readCachedConnectors("/scope/b"), undefined);
+		writeCachedConnectors([SLACK], "/scope/a", login);
+		assert.equal(readCachedConnectors("/scope/b", login), undefined);
 		assert.notEqual(connectorCachePath("/scope/a"), connectorCachePath("/scope/b"));
 	});
 });
 
 test("the raw scope path is never persisted — the payload stores its digest", () => {
 	withStateDir(() => {
-		assert.equal(writeCachedConnectors([SLACK], "/scope/secret-account-dir"), true);
+		assert.equal(writeCachedConnectors([SLACK], "/scope/secret-account-dir", login), true);
 		const raw = readFileSync(connectorCachePath("/scope/secret-account-dir"), "utf8");
 		assert.equal(raw.includes("/scope/secret-account-dir"), false, "config-dir path must not be written to disk");
 		assert.equal(JSON.parse(raw).scope, scopeDigest("/scope/secret-account-dir"));
@@ -65,8 +66,18 @@ test("a file whose recorded scope disagrees with the requested one is rejected",
 	withStateDir(() => {
 		const path = connectorCachePath("/scope/a");
 		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, JSON.stringify({ version: 2, scope: scopeDigest("/scope/OTHER"), savedAt: Date.now(), connectors: [SLACK] }));
-		assert.equal(readCachedConnectors("/scope/a"), undefined);
+		writeFileSync(path, JSON.stringify({ version: 3, login, scope: scopeDigest("/scope/OTHER"), savedAt: Date.now(), connectors: [SLACK] }));
+		assert.equal(readCachedConnectors("/scope/a", login), undefined);
+	});
+});
+
+test("rejects a previous login and directory-only caches even when they are fresh", () => {
+	withStateDir(() => {
+		const path = connectorCachePath("/scope/a");
+		assert.equal(writeCachedConnectors([SLACK], "/scope/a", login), true);
+		assert.equal(readCachedConnectors("/scope/a", scopeDigest("other login")), undefined);
+		writeFileSync(path, JSON.stringify({ version: 2, scope: scopeDigest("/scope/a"), savedAt: Date.now(), connectors: [SLACK] }));
+		assert.equal(readCachedConnectors("/scope/a", login), undefined);
 	});
 });
 
@@ -75,7 +86,7 @@ test("a version-1 file (raw scope path) is rejected wholesale", () => {
 		const path = connectorCachePath("/scope/a");
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, JSON.stringify({ version: 1, scope: "/scope/a", savedAt: Date.now(), connectors: [SLACK] }));
-		assert.equal(readCachedConnectors("/scope/a"), undefined);
+		assert.equal(readCachedConnectors("/scope/a", login), undefined);
 	});
 });
 
@@ -83,22 +94,22 @@ test("stale, future-dated, wrong-version, corrupt and missing all fail open", ()
 	withStateDir(() => {
 		const path = connectorCachePath("/scope/a");
 		mkdirSync(dirname(path), { recursive: true });
-		const base = { version: 2, scope: scopeDigest("/scope/a"), connectors: [SLACK] };
+		const base = { version: 3, login, scope: scopeDigest("/scope/a"), connectors: [SLACK] };
 
 		writeFileSync(path, JSON.stringify({ ...base, savedAt: Date.now() - 8 * 24 * 3600 * 1000 }));
-		assert.equal(readCachedConnectors("/scope/a"), undefined, "8 days old must expire");
+		assert.equal(readCachedConnectors("/scope/a", login), undefined, "8 days old must expire");
 
 		writeFileSync(path, JSON.stringify({ ...base, savedAt: Date.now() + 60_000 }));
-		assert.equal(readCachedConnectors("/scope/a"), undefined, "future savedAt is not trusted");
+		assert.equal(readCachedConnectors("/scope/a", login), undefined, "future savedAt is not trusted");
 
 		writeFileSync(path, JSON.stringify({ ...base, version: 999, savedAt: Date.now() }));
-		assert.equal(readCachedConnectors("/scope/a"), undefined, "version mismatch must invalidate");
+		assert.equal(readCachedConnectors("/scope/a", login), undefined, "version mismatch must invalidate");
 
 		writeFileSync(path, "{not json");
-		assert.equal(readCachedConnectors("/scope/a"), undefined, "corrupt must not throw");
+		assert.equal(readCachedConnectors("/scope/a", login), undefined, "corrupt must not throw");
 
 		rmSync(path);
-		assert.equal(readCachedConnectors("/scope/a"), undefined, "missing must not throw");
+		assert.equal(readCachedConnectors("/scope/a", login), undefined, "missing must not throw");
 	});
 });
 
@@ -106,17 +117,17 @@ test("within the freshness window it is used", () => {
 	withStateDir(() => {
 		const path = connectorCachePath("/scope/a");
 		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, JSON.stringify({ version: 2, scope: scopeDigest("/scope/a"), savedAt: Date.now() - 6 * 24 * 3600 * 1000, connectors: [SLACK] }));
-		assert.deepEqual(readCachedConnectors("/scope/a"), [SLACK]);
+		writeFileSync(path, JSON.stringify({ version: 3, login, scope: scopeDigest("/scope/a"), savedAt: Date.now() - 6 * 24 * 3600 * 1000, connectors: [SLACK] }));
+		assert.deepEqual(readCachedConnectors("/scope/a", login), [SLACK]);
 	});
 });
 
 test("empty and malformed entry lists are not written or returned", () => {
 	withStateDir(() => {
-		assert.equal(writeCachedConnectors([], "/scope/a"), false);
-		assert.equal(readCachedConnectors("/scope/a"), undefined);
-		writeCachedConnectors([{ nope: true }, SLACK], "/scope/b");
-		assert.deepEqual(readCachedConnectors("/scope/b"), [SLACK], "unnamed entries are dropped");
+		assert.equal(writeCachedConnectors([], "/scope/a", login), false);
+		assert.equal(readCachedConnectors("/scope/a", login), undefined);
+		writeCachedConnectors([{ nope: true }, SLACK], "/scope/b", login);
+		assert.deepEqual(readCachedConnectors("/scope/b", login), [SLACK], "unnamed entries are dropped");
 	});
 });
 

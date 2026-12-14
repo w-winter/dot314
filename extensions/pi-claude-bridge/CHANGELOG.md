@@ -18,6 +18,8 @@ Notable changes to this fork, newest first. The fork has no version numbers yet,
 
 - Adapted nicobailon's and NateMateS's handling of superseded replies and refusal diagnostics. The bridge drops withdrawn blocks from terminal messages for both streamed and completed replies, including a replacement delivered without streaming after a streamed partial.
 
+- Adapted nicobailon's connector invalidation for accounts sharing a configuration directory. A change of credential, account or organization invalidates the inventory. Version 3 of the connector cache adds a required `login` digest and rejects directory-only entries. External readers such as drovr must check this digest before using a cached list for connector write approvals. A version 2 reader will treat the new file as a cache miss.
+
 ## 2026-11-09
 
 ### Fixed

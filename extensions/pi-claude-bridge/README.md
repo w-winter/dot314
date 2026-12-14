@@ -248,7 +248,7 @@ This comparison uses [Kendex's `@vanillagreen/pi-claude-bridge` 4.0.8](https://g
 - Reports a rejected subscription allowance as the cause of subsequent transport failures or idle termination, preventing Pi from retrying a spent quota. Warning deduplication is scoped to the account and Pi interface; each affected request still emits its rate-limit event.
 - Rotates debug and diagnostic logs, prunes old Claude Code CLI logs, and records the versions of Node, Pi and Claude Code when debugging is enabled. Log messages summarize payloads using counts, types and lengths; malformed JSON diagnostics omit the input text quoted by the parser.
 - Keeps provider registration and shared module state usable across `/new`, fork, resume and `/reload`, including when Pi loads TypeScript source directly.
-- Ships as dot314's local extension with a committed provider bundle. `npm run test:ci` builds it, checks types and exported state, and runs the offline tests. Includes `package-lock.json` for reproducible installation and requires Claude Agent SDK `0.3.284`.
+- Ships as dot314's local extension with a committed provider bundle. `npm run test:ci` builds it, checks types and exported state, and runs the offline tests. The lockfile pins Claude Agent SDK `0.3.322` for reproducible builds.
 - Selects native `.exe` files when looking for Claude Code on Windows PATH, rather than extensionless shell wrappers.
 
 ### Changes developed separately in Kendex
@@ -264,5 +264,7 @@ Kendex 4.0.8 also has capabilities and optimizations that this fork has not inco
 Connectors are disabled by default. Set `provider.enableConnectors` in the user `claude-bridge.json`, or set the `CLAUDE_BRIDGE_ENABLE_CONNECTORS` environment variable. Project configuration cannot enable them.
 
 Connector access is read-only by default. For a dedicated process running an approved write, set `CLAUDE_BRIDGE_CONNECTOR_WRITE=allow`; keep `allow` out of persistent `provider.connectorWriteMode` configuration. Use `/pi-claude:connectors` to list the account's connectors.
+
+The bridge verifies the cached connector list against the current login and organization before each query. After a login change or token refresh, the first query may start before the new connector list arrives.
 
 With connectors enabled, Claude Code loads user settings. An explicit `provider.settingSources` list in `claude-bridge.json` changes that selection. Including project or local settings lets those files affect the subprocess.

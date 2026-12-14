@@ -30,6 +30,8 @@
 // is complete by construction — hence `complete: true` on success, and no
 // "partial" state. A failure is a failure, never an empty-but-successful list.
 
+import { z } from "zod";
+
 const CONNECTOR_NS_PREFIX = "mcp__claude_ai_";
 const DEFAULT_API_BASE = "https://api.anthropic.com";
 const DEFAULT_PROXY_BASE = "https://mcp-proxy.anthropic.com/v1/mcp";
@@ -79,6 +81,8 @@ export type ConnectorInventory =
 export type ClaudeOAuthCredentials = {
 	accessToken: string;
 	organizationUuid: string;
+	accountUuid?: string;
+	emailAddress?: string;
 };
 
 type Json = Record<string, any>;
@@ -166,6 +170,12 @@ export function credentialCandidatePaths(env: NodeJS.ProcessEnv = process.env): 
 	return paths;
 }
 
+const oauthAccount = z.object({
+	organizationUuid: z.string().trim().min(1),
+	accountUuid: z.string().trim().min(1).optional(),
+	emailAddress: z.string().trim().min(1).optional(),
+});
+
 /**
  * Pull the OAuth access token and organization UUID out of the Claude config.
  * They are scanned independently across all candidate files because they are not
@@ -181,7 +191,7 @@ export function resolveClaudeOAuth(
 	env: NodeJS.ProcessEnv = process.env,
 ): ClaudeOAuthCredentials | undefined {
 	let accessToken: string | undefined;
-	let organizationUuid: string | undefined;
+	let account: Omit<ClaudeOAuthCredentials, "accessToken"> | undefined;
 
 	for (const path of credentialCandidatePaths(env)) {
 		const raw = readFile(path);
@@ -193,12 +203,13 @@ export function resolveClaudeOAuth(
 			continue;
 		}
 		accessToken ??= nonEmptyString(parsed?.claudeAiOauth?.accessToken);
-		organizationUuid ??= nonEmptyString(parsed?.oauthAccount?.organizationUuid);
-		if (accessToken && organizationUuid) break;
+		if (!Boolean(account) && Boolean(parsed)) {
+			const identity = oauthAccount.safeParse(parsed.oauthAccount);
+			if (identity.success) account = identity.data;
+		}
+		if (accessToken && Boolean(account)) return { accessToken, ...account };
 	}
-
-	if (!accessToken || !organizationUuid) return undefined;
-	return { accessToken, organizationUuid };
+	return undefined;
 }
 
 function nonEmptyString(value: unknown): string | undefined {

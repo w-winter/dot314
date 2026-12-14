@@ -1,37 +1,6 @@
-// Cross-PROCESS cache of the connector inventory.
-//
-//  primes the inventory at provider registration, but the fetch takes ~1.5s
-// while the first query is built at ~0.5-0.8s, so turn 1 of a cold sidecar goes
-// out with no declarations and preserves the failure this cache prevents.
-//
-// An in-process cache cannot help the consumer that needs it most. drovr builds
-// a sidecar lazily on the first bridge round and, since their sidecars are
-// per-SESSION, each chat starts a separate cold process. The
-// cache therefore has to survive process boundaries.
-//
-// Keyed by credential scope, because that is what selects the account: the org
-// UUID in the inventory request is ignored and only the credential decides whose
-// connectors come back. Two accounts on one host must not share a cache entry.
-//
-// Everything here is best-effort. A missing, unreadable, corrupt, stale, or
-// wrong-version cache returns undefined and the caller falls back to today's
-// behaviour — the same fail-open contract as the inventory call itself.
-//
-// The ON-DISK FORMAT HAS AN EXTERNAL READER. drovr quarantines this
-// bundle to its sidecar process, so rather than calling `listAccountConnectors`
-// in-process it re-implements the reader half — path
-// `<piUserDir()>/connector-cache/<sha256(CLAUDE_CONFIG_DIR).hex[0..16]>.json`,
-// payload `{version, scope, savedAt, connectors}` where `scope` is the FULL
-// sha256 hex of the scope key (version 2; version 1 stored the raw
-// CLAUDE_CONFIG_DIR path, which is account-identifying and does not belong in
-// a state file), 7-day max age — as the "is this connector installed" half of
-// its write gate.
-//
-// That coupling fails OPEN on drift by design, so a format change degrades them
-// from two gates to one rather than breaking them. It is still worth making the
-// change knowingly: bump CACHE_VERSION so their staleness check rejects rather
-// than misreads, and say so in the changelog. `unit-connector-cache.mjs` pins
-// the path shape and payload keys.
+// Cold processes read this file before the live connector inventory arrives.
+// drovr also checks the version and scope as part of its connector write gate.
+// Keep the filename keyed by directory and reject inventories from another login.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -39,7 +8,7 @@ import { piUserDir } from "./config.ts";
 import { debug } from "./debug.ts";
 import type { ConnectorEntry } from "./connector-inventory.ts";
 
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 /** Long enough to be useful across a machine's lifetime, short enough that a
  *  removed connector stops being declared without needing a manual purge. A
  *  stale entry is not dangerous — a connector that does not resolve simply
@@ -87,7 +56,8 @@ export function connectorCachePath(scopeKey: string = connectorCacheScopeKey()):
  * A single small `readFileSync` is what makes turn 1 reachable at all.
  */
 export function readCachedConnectors(
-	scopeKey: string = connectorCacheScopeKey(),
+	scopeKey: string,
+	login: string,
 	now: number = Date.now(),
 ): ConnectorEntry[] | undefined {
 	let raw: string;
@@ -105,7 +75,7 @@ export function readCachedConnectors(
 		debug(`connector-cache: corrupt cache ${connectorCachePath(scopeKey)}:`, error instanceof Error ? error.message : String(error));
 		return undefined;
 	}
-	if (parsed?.version !== CACHE_VERSION) return undefined;
+	if (parsed?.version !== CACHE_VERSION || parsed.login !== login) return undefined;
 	// The scope digest is stored as well as hashed into the path: a truncated-
 	// hash collision or a hand-copied file would otherwise hand one account
 	// another's connectors, which is the exact failure the token-scoping note in
@@ -125,7 +95,8 @@ export function readCachedConnectors(
 /** Best-effort write; a failure here must never affect the turn. */
 export function writeCachedConnectors(
 	connectors: ConnectorEntry[],
-	scopeKey: string = connectorCacheScopeKey(),
+	scopeKey: string,
+	login: string,
 	now: number = Date.now(),
 ): boolean {
 	if (!Array.isArray(connectors) || connectors.length === 0) return false;
@@ -134,7 +105,7 @@ export function writeCachedConnectors(
 		mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 		writeFileSync(
 			path,
-			JSON.stringify({ version: CACHE_VERSION, scope: connectorCacheScopeDigest(scopeKey), savedAt: now, connectors }),
+			JSON.stringify({ version: CACHE_VERSION, scope: connectorCacheScopeDigest(scopeKey), login, savedAt: now, connectors }),
 			{ mode: 0o600 },
 		);
 		return true;

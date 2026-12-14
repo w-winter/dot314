@@ -7,13 +7,13 @@
 // request per turn", so a persistently failing account re-primed every turn.
 // The inventory call also now carries an abort deadline, so a hung request
 // cannot hold the pending flag open indefinitely.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readCachedConnectors } from "../src/connector-cache.ts";
-import { primeConnectorServers } from "../src/connector-runtime.ts";
+import { connectorCachePath } from "../src/connector-cache.ts";
+import { connectorServersSnapshot, primeConnectorServers } from "../src/connector-runtime.ts";
 
 const realFetch = globalThis.fetch;
 let root;
@@ -60,6 +60,103 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
+const turn = () => new Promise(resolve => setImmediate(resolve));
+function signIn({ account = "account-one", org = "org-one", token = "offline-one" } = {}) {
+	writeFileSync(join(configDir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: token } }));
+	writeFileSync(join(configDir, ".claude.json"), JSON.stringify({
+		oauthAccount: { organizationUuid: org, accountUuid: account, emailAddress: "same@example.invalid" },
+	}));
+}
+
+describe("connector inventory ownership", () => {
+	it("reads only the current account's inventory on cold start", async () => {
+		signIn();
+		globalThis.fetch = okInventoryFetch();
+		primeConnectorServers(configDir);
+		await turn();
+		globalThis.fetch = async () => { throw new Error("offline"); };
+		const cold = await import("../src/connector-runtime.ts?cold");
+		assert.deepEqual(Object.keys(cold.connectorServersSnapshot(configDir)), ["claude.ai Gmail"]);
+		signIn({ org: "org-two" });
+		const switched = await import("../src/connector-runtime.ts?switched");
+		assert.deepEqual(switched.connectorServersSnapshot(configDir), {});
+		await turn();
+	});
+
+	for (const [change, next] of [
+		["organization under the same email", { org: "org-two" }],
+		["account in the same organization", { account: "account-two" }],
+		["credential before the account metadata updates", { token: "offline-two" }],
+	]) {
+		it(`drops both memory and disk results after a change of ${change}`, async () => {
+			signIn();
+			globalThis.fetch = okInventoryFetch();
+			primeConnectorServers(configDir);
+			await turn();
+			assert.deepEqual(Object.keys(connectorServersSnapshot(configDir)), ["claude.ai Gmail"]);
+			const raw = readFileSync(connectorCachePath(configDir), "utf8");
+			for (const value of ["account-one", "same@example.invalid", "org-one", "offline-one"]) assert.ok(!raw.includes(value));
+			signIn(next);
+			globalThis.fetch = async () => { throw new Error("offline"); };
+			assert.deepEqual(connectorServersSnapshot(configDir), {});
+			await turn();
+			assert.deepEqual(connectorServersSnapshot(configDir), {});
+		});
+	}
+
+	it("does not declare cached servers after logout", async () => {
+		signIn();
+		globalThis.fetch = okInventoryFetch();
+		primeConnectorServers(configDir);
+		await turn();
+		assert.deepEqual(Object.keys(connectorServersSnapshot(configDir)), ["claude.ai Gmail"]);
+		writeFileSync(join(configDir, ".credentials.json"), "{}");
+		assert.deepEqual(connectorServersSnapshot(configDir), {});
+	});
+
+	it("does not publish an in-flight result after the login changed without another request", async () => {
+		signIn();
+		const old = Promise.withResolvers();
+		globalThis.fetch = () => old.promise;
+		primeConnectorServers(configDir);
+		signIn({ org: "org-two" });
+		old.resolve(await okInventoryFetch()());
+		await turn();
+		assert.equal(existsSync(connectorCachePath(configDir)), false);
+	});
+
+	it("starts the new account immediately and rejects a late response from the old one", async () => {
+		signIn();
+		const old = Promise.withResolvers();
+		let requests = 0;
+		globalThis.fetch = async () => ++requests === 1 ? old.promise : new Response(JSON.stringify({
+			results: [{ name: "Slack", installedServerId: "srv-2", installState: "connected" }],
+		}));
+		primeConnectorServers(configDir);
+		signIn({ account: "account-two" });
+		assert.deepEqual(connectorServersSnapshot(configDir), {});
+		await turn();
+		assert.equal(requests, 2);
+		old.resolve(await okInventoryFetch()());
+		await turn();
+		assert.deepEqual(Object.keys(connectorServersSnapshot(configDir)), ["claude.ai Slack"]);
+		const cached = JSON.parse(readFileSync(connectorCachePath(configDir), "utf8"));
+		assert.deepEqual(cached.connectors.map(entry => entry.name), ["Slack"]);
+	});
+
+	it("does not make the next account wait for the previous account's failure cooldown", async () => {
+		signIn();
+		globalThis.fetch = async () => { throw new Error("offline"); };
+		primeConnectorServers(configDir);
+		await turn();
+		signIn({ account: "account-two" });
+		globalThis.fetch = okInventoryFetch();
+		primeConnectorServers(configDir);
+		await turn();
+		assert.deepEqual(Object.keys(connectorServersSnapshot(configDir)), ["claude.ai Gmail"]);
+	});
+});
+
 describe("primeConnectorServers failure caching (C6)", () => {
 	it("retries after a transport failure instead of pinning an empty snapshot", async () => {
 		writeCredentials(configDir);
@@ -73,16 +170,16 @@ describe("primeConnectorServers failure caching (C6)", () => {
 		primeConnectorServers(configDir);
 		await waitFor(() => fetchCalls >= 1);
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		assert.equal(readCachedConnectors(configDir), undefined, "a failed prime writes no disk cache");
+		assert.equal(existsSync(connectorCachePath(configDir)), false, "a failed prime writes no disk cache");
 
 		// Second prime for the SAME scope, past the failure cooldown: must
 		// actually retry (the failure was not cached for the process lifetime)
 		// and succeed end to end, including the disk cache write.
 		globalThis.fetch = okInventoryFetch();
 		primeConnectorServers(configDir, { now: () => Date.now() + 120_000 });
-		const cached = await waitFor(() => readCachedConnectors(configDir) !== undefined);
+		const cached = await waitFor(() => existsSync(connectorCachePath(configDir)));
 		assert.ok(cached, "the retry primes and persists the inventory");
-		assert.deepEqual(readCachedConnectors(configDir)?.map((entry) => entry.name), ["Gmail"]);
+		assert.deepEqual(Object.keys(connectorServersSnapshot(configDir)), ["claude.ai Gmail"]);
 	});
 
 	it("cools down after a failed inventory instead of re-priming every turn (VST-14)", async () => {
@@ -148,12 +245,12 @@ describe("primeConnectorServers failure caching (C6)", () => {
 		// No credential files yet: prime resolves nothing and caches nothing.
 		primeConnectorServers(configDir);
 		await new Promise((resolve) => setTimeout(resolve, 30));
-		assert.equal(readCachedConnectors(configDir), undefined);
+		assert.equal(existsSync(connectorCachePath(configDir)), false);
 
 		// Credentials appear (e.g. `claude login` finished): the next prime works.
 		writeCredentials(configDir);
 		primeConnectorServers(configDir);
-		const cached = await waitFor(() => readCachedConnectors(configDir) !== undefined);
+		const cached = await waitFor(() => existsSync(connectorCachePath(configDir)));
 		assert.ok(cached, "the post-login prime is not blocked by the earlier failure");
 	});
 });
