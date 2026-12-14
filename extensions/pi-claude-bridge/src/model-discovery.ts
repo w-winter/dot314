@@ -3,7 +3,7 @@ import { claudeChildEnv, type ClaudeAccountRoute } from "./account-router.ts";
 import { preflightClaudeExecutable, resolveClaudeExecutable, spawnClaudeCodeWithDiagnostics } from "./claude-executable.ts";
 import { loadConfig } from "./config.ts";
 import { closeSdkQuery } from "./query-teardown.ts";
-import { sdkQuery } from "./sdk-query.ts";
+import { bridgeSettings, sdkQuery } from "./sdk-query.ts";
 
 // Match the existing account probe's allowance for cold CLI startup.
 const MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
@@ -23,7 +23,7 @@ export async function discoverClaudeModels(cwd: string, account: ClaudeAccountRo
 		cwd,
 		abortController: controller,
 		persistSession: false,
-		settings: { autoDreamEnabled: false },
+		settings: bridgeSettings(),
 		settingSources: [],
 		strictMcpConfig: true,
 		tools: [],

@@ -13,6 +13,7 @@ import { PROVIDER_ID } from "./convert.ts";
 import { makeCliDebugOptions } from "./debug.ts";
 import { fallbackModelForPrimaryModel, isFableModel } from "./models.ts";
 import { piMainPromptEvidence, type SystemPromptOrigin } from "./pi-sessions.ts";
+import { bridgeSettings } from "./sdk-query.ts";
 
 // --- Effort level mapping ---
 // Pi reasoning levels → CC SDK effort levels
@@ -215,7 +216,7 @@ export function buildClaudeQueryOptions(input: BuildClaudeQueryOptionsInput): Bu
 		case "short": childEnv.FORCE_PROMPT_CACHING_5M = "1"; break;
 		case "long": childEnv.ENABLE_PROMPT_CACHING_1H = "1"; break;
 	}
-	const settings: Settings = { autoDreamEnabled: false, claudeMdExcludes };
+	const settings: Settings = { ...bridgeSettings(), claudeMdExcludes };
 	if (providerSettings.fastMode) settings.fastMode = true;
 	const queryOptions: NonNullable<Parameters<typeof query>[0]["options"]> = {
 		cwd,

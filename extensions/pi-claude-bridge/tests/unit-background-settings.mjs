@@ -31,7 +31,13 @@ afterEach(() => {
 	execFileSync("trash", [root]);
 });
 
-it("disables background memory consolidation for provider turns while keeping query settings", () => {
+function assertPiOwnsContext(options) {
+	assert.equal(options.settings.autoDreamEnabled, false);
+	assert.equal(options.settings.autoMemoryEnabled, false);
+	assert.equal(options.settings.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+}
+
+it("keeps Claude Code memory, automatic file expansion and silent-turn reminders out of provider requests", () => {
 	const model = { id: "claude-sonnet-5", provider: "pi-claude" };
 	const { queryOptions } = buildClaudeQueryOptions({
 		cwd: root,
@@ -41,7 +47,9 @@ it("disables background memory consolidation for provider turns while keeping qu
 		systemPrompt: "Pi prompt",
 		resumeSessionId: null,
 	});
-	assert.equal(queryOptions.settings.autoDreamEnabled, false);
+	assertPiOwnsContext(queryOptions);
+	assert.equal(queryOptions.settings.env.CLAUDE_CODE_DISABLE_FILE_MENTIONS, "1");
+	assert.equal(queryOptions.settings.env.CLAUDE_CODE_SILENT_TURN_REMINDER, "0");
 	assert.equal(queryOptions.settings.fastMode, true);
 	assert.ok(queryOptions.settings.claudeMdExcludes.includes("**/CLAUDE.md"));
 });
@@ -54,7 +62,7 @@ it("disables background memory consolidation during model discovery", async () =
 		return { async supportedModels() { return []; }, close() { closed = true; } };
 	});
 	assert.deepEqual(await discoverClaudeModels(root, undefined, undefined), []);
-	assert.equal(options.settings.autoDreamEnabled, false);
+	assertPiOwnsContext(options);
 	assert.deepEqual(options.settingSources, []);
 	assert.equal(options.persistSession, false);
 	assert.equal(options.env.CLAUDE_CODE_ENTRYPOINT, "pi-claude-bridge");
@@ -76,7 +84,7 @@ it("disables background memory consolidation for the external account-host usage
 		};
 	});
 	const result = await probeClaudeAccountProfile({ profile: { profileId: "fixture", label: "Fixture", configDir: root }, cwd: root });
-	assert.equal(options.settings.autoDreamEnabled, false);
+	assertPiOwnsContext(options);
 	assert.equal(options.env.CLAUDE_CONFIG_DIR, root);
 	assert.equal(options.env.CLAUDE_CODE_ENTRYPOINT, "pi-claude-bridge");
 	assert.equal(result.identity.email, "fixture@example.invalid");

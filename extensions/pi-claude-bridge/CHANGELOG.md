@@ -8,6 +8,10 @@ Notable changes to this fork, newest first. The fork has no version numbers yet,
 
 - Updated the Claude Agent SDK from 0.3.284 to 0.3.322 following NateMateS's contribution to nicobailon's fork. The SDK ships Claude Code 2.1.322, which supports Fable 5.2. A configured executable or one on `PATH` still takes precedence.
 
+### Fixed
+
+- Adapted nicobailon's fixes for automatic memory, file mentions and silent-turn reminders. Claude Code no longer adds those to Pi's prompts when the CLI supports the switches, even when user settings enable them.
+
 ## 2026-11-09
 
 ### Fixed

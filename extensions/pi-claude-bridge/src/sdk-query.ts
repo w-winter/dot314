@@ -2,7 +2,20 @@
 // the provider entry (index.ts) and the account host spawn children through
 // the same seam — tests swap the factory once and every spawn path honors it.
 
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Settings } from "@anthropic-ai/claude-agent-sdk";
+
+/** Pi supplies the prompt. Flag settings take precedence over a loaded settings file's env. */
+export function bridgeSettings(): Settings {
+	return {
+		autoDreamEnabled: false,
+		autoMemoryEnabled: false,
+		env: {
+			CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+			CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+			CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
+		},
+	};
+}
 
 export type SdkQueryFactory = typeof query;
 

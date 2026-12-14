@@ -54092,6 +54092,17 @@ async function rebuildFromNativePrefix(prefix, c) {
 }
 
 // src/sdk-query.ts
+function bridgeSettings() {
+  return {
+    autoDreamEnabled: false,
+    autoMemoryEnabled: false,
+    env: {
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+      CLAUDE_CODE_SILENT_TURN_REMINDER: "0"
+    }
+  };
+}
 var sdkQueryFactory = Y8e;
 function sdkQuery(params) {
   return sdkQueryFactory(params);
@@ -54116,7 +54127,7 @@ async function probeClaudeAccountProfile(input) {
         DISABLE_AUTO_COMPACT: "1"
       },
       maxTurns: 1,
-      settings: { autoDreamEnabled: false },
+      settings: bridgeSettings(),
       // bypassPermissions makes tool containment the only gate, so the probe
       // gets BOTH layers: the standard bridge isolation lists AND a deny-all
       // PreToolUse hook — a /usage probe has no business executing anything.
@@ -54201,7 +54212,7 @@ async function discoverClaudeModels(cwd, account, signal) {
     cwd,
     abortController: controller,
     persistSession: false,
-    settings: { autoDreamEnabled: false },
+    settings: bridgeSettings(),
     settingSources: [],
     strictMcpConfig: true,
     tools: [],
@@ -54655,7 +54666,7 @@ function buildClaudeQueryOptions(input) {
       childEnv.ENABLE_PROMPT_CACHING_1H = "1";
       break;
   }
-  const settings = { autoDreamEnabled: false, claudeMdExcludes };
+  const settings = { ...bridgeSettings(), claudeMdExcludes };
   if (providerSettings.fastMode) settings.fastMode = true;
   const queryOptions = {
     cwd,

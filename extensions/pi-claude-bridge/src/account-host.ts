@@ -7,7 +7,7 @@ import { preflightClaudeExecutable, resolveClaudeExecutable, spawnClaudeCodeWith
 import { loadConfig } from "./config.ts";
 import { CLAUDE_BRIDGE_TOOL_ISOLATION, denyAllToolsHook } from "./connectors.ts";
 import { debug, makeCliDebugOptions } from "./debug.ts";
-import { sdkQuery } from "./sdk-query.ts";
+import { bridgeSettings, sdkQuery } from "./sdk-query.ts";
 
 /** Local /usage probe for the reciprocal account-host service: the companion
  *  account manager asks the bridge (the SDK owner) to read a profile's identity
@@ -42,7 +42,7 @@ export async function probeClaudeAccountProfile(input: {
 				DISABLE_AUTO_COMPACT: "1",
 			},
 			maxTurns: 1,
-			settings: { autoDreamEnabled: false },
+			settings: bridgeSettings(),
 			// bypassPermissions makes tool containment the only gate, so the probe
 			// gets BOTH layers: the standard bridge isolation lists AND a deny-all
 			// PreToolUse hook — a /usage probe has no business executing anything.
