@@ -594,6 +594,59 @@ def test_session_index_e2e_sync_search_context_and_duckdb(tmp_path: Path) -> Non
     assert exact_claude_res.returncode == 0, exact_claude_res.stderr
     assert exact_claude_res.stdout and "oauth callback" in exact_claude_res.stdout
 
+    # List command browses sessions by recency with structured filters and first-prompt previews
+    list_res = _run_cli(
+        ["list", "--project", "beta", "--agent", "claude", "--no-sync", "--json"],
+        db_path=db_path,
+        roots=roots,
+    )
+    assert list_res.returncode == 0, list_res.stderr
+    list_rows = json.loads(list_res.stdout)["results"]
+    assert len(list_rows) == 2
+    assert list_rows[0]["ended_at"] >= list_rows[1]["ended_at"]
+    assert "Subagent task" in list_rows[0]["first_user_preview"]
+
+    list_err_res = _run_cli(["list", "--has-errors", "--no-sync", "--files"], db_path=db_path, roots=roots)
+    assert list_err_res.returncode == 0, list_err_res.stderr
+    assert len(list_err_res.stdout.strip().splitlines()) == 2
+
+    # Context hides empty tool-only turns by default, supports --include-empty, and filters by --role
+    default_branch = _run_cli(
+        ["context", hit_row["session_key"], "--seq", str(hit_row["seq"]), "--branch", "--json"],
+        db_path=db_path,
+        roots=roots,
+    )
+    assert default_branch.returncode == 0, default_branch.stderr
+    default_msgs = json.loads(default_branch.stdout)["messages"]
+    assert all(m["text"] for m in default_msgs)
+    assert any("Fix rp_exec" in m["text"] for m in default_msgs)
+
+    with_empty_branch = _run_cli(
+        [
+            "context",
+            hit_row["session_key"],
+            "--seq",
+            str(hit_row["seq"]),
+            "--branch",
+            "--include-empty",
+            "--json",
+        ],
+        db_path=db_path,
+        roots=roots,
+    )
+    assert with_empty_branch.returncode == 0, with_empty_branch.stderr
+    assert any(m["entry_id"] == "a_tool_only" for m in json.loads(with_empty_branch.stdout)["messages"])
+
+    user_only_ctx = _run_cli(
+        ["context", hit_row["session_key"], "--role", "user", "--json"],
+        db_path=db_path,
+        roots=roots,
+    )
+    assert user_only_ctx.returncode == 0, user_only_ctx.stderr
+    user_only_msgs = json.loads(user_only_ctx.stdout)["messages"]
+    assert len(user_only_msgs) == 1
+    assert user_only_msgs[0]["role"] == "user"
+
     # Branch context inspection from a fork seed reports alternative sibling branch_points explicitly
     seed_ctx = _run_cli(
         ["context", hit_row["session_key"], "--seq", "0", "--branch", "--json"],

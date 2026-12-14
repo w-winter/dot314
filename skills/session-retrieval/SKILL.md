@@ -12,8 +12,8 @@ Use `session-index` (`~/.pi/agent/scripts/session-index/session-index`, symlinke
 
 Follow this three-step workflow:
 
-1. **Discover** candidate sessions or messages with `session-index search`.
-2. **Inspect** the matching turn and surrounding conversation with `session-index context` (pass `--branch` to follow `parent_id` lineage in branched sessions).
+1. **Discover** candidate sessions with `session-index search` (keyword/phrase/OR) or `session-index list` (recent sessions by project, agent, or date without a keyword).
+2. **Inspect** candidate sessions with `session-index context` (pass `--role user` to skim prompts, or `--seq N --branch` to follow `parent_id` lineage and see alternative branch points).
 3. **Recover exact raw details only when needed** from the session's `source_path` with `session-view --include-tool-calls` or `session_ask`. Add `--include-tool-results` only when tool outputs are evidence.
 
 ## Index storage and freshness
@@ -32,11 +32,15 @@ session-index stats
 session-index sync
 ```
 
-## Searching sessions
+## Searching and listing sessions
 
-Start with compact discovery (`--files` or default session-grouped output) before reading full turns. Every `search` result includes `source_path`, `session_key`, matching `seq`, and 1-based JSONL `line_no`.
+Start with compact discovery (`--files` or default session-grouped output) before reading full turns. When you already know the repo or workspace name, pass `--project <name>` instead of searching for the repo name as a free-text term. Every `search` result includes `source_path`, `session_key`, matching `seq`, and 1-based JSONL `line_no`.
 
 ```bash
+# Browse recent sessions without a keyword (includes opening user prompt preview)
+session-index list --project agent -n 15
+session-index list --agent pi --since 2026-12-01 --has-errors --files --no-sync
+
 # Compact discovery (one line per matching session)
 session-index search --files 'rp_exec' -n 20
 
@@ -74,20 +78,23 @@ If 2 to 3 targeted queries do not surface the right session, stop iterating and 
 
 ## Inspecting matches with `session-index context`
 
-Read the matching turn and surrounding conversation directly from the index before escalating to raw JSONL:
+Read the matching turn and surrounding conversation directly from the index before escalating to raw JSONL. Empty tool-only assistant turns are omitted by default; pass `--include-empty` to display them.
 
 ```bash
+# Skim user prompts in a candidate session
+session-index context "<session_key_or_id>" --role user -n 30
+
 # Surrounding messages around a hit
 session-index context "<session_key_or_id>" --seq 42 --window 5
 
-# Follow parent_id lineage in a branched Pi or Claude session
+# Follow parent_id lineage in a branched Pi or Claude session (also lists alternative branch points)
 session-index context "<session_key_or_id>" --seq 42 --branch
 
 # Machine-readable JSON output
 session-index context "<session_key_or_id>" --seq 42 --branch --json
 ```
 
-Each stored message links to its nearest stored ancestor via `parent_id`, skipping non-message JSONL entries. Non-leaf branches are structurally meaningful (for example, returning to a clean seed context after finishing a subtask) and do not imply failure.
+Each stored message links to its nearest stored ancestor via `parent_id`, skipping non-message JSONL entries. Non-leaf branches are structurally meaningful (for example, returning to a clean seed context after finishing a subtask) and do not imply failure. When a `session_id` matches multiple files (such as Claude Code subagents sharing a parent ID), pass `session_key` or `source_path` instead.
 
 ## Raw trace inspection with `session-view`
 

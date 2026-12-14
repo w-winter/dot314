@@ -467,13 +467,69 @@ def resolve_session(con: sqlite3.Connection, target: str) -> sqlite3.Row:
     raise ValueError(f"Ambiguous session reference {target!r}; matches: {keys}")
 
 
+def _filter_context_rows(
+    rows: list[sqlite3.Row],
+    *,
+    roles: tuple[str, ...],
+    include_empty: bool,
+) -> list[sqlite3.Row]:
+    filtered = rows
+    if roles:
+        role_set = set(roles)
+        filtered = [row for row in filtered if str(row["role"]) in role_set]
+    if not include_empty:
+        filtered = [row for row in filtered if bool(row["text"])]
+    return filtered
+
+
+def _query_flat_context(
+    con: sqlite3.Connection,
+    session_key: str,
+    *,
+    seq: int | None,
+    window: int,
+    limit: int,
+    roles: tuple[str, ...],
+    include_empty: bool,
+) -> list[sqlite3.Row]:
+    clauses = ["session_key = ?"]
+    params: list[Any] = [session_key]
+    if seq is not None:
+        clauses.append("seq BETWEEN ? AND ?")
+        params.extend([max(0, seq - window), seq + window])
+    if roles:
+        placeholders = ", ".join("?" for _ in roles)
+        clauses.append(f"role IN ({placeholders})")
+        params.extend(roles)
+    if not include_empty:
+        clauses.append("text != ''")
+
+    where_sql = " AND ".join(clauses)
+    limit_sql = " LIMIT ?" if seq is None else ""
+    if seq is None:
+        params.append(max(1, limit))
+
+    return con.execute(
+        f"""
+        SELECT seq, line_no, entry_id, parent_id, role, timestamp, model, text
+        FROM messages
+        WHERE {where_sql}
+        ORDER BY seq ASC{limit_sql}
+        """,
+        params,
+    ).fetchall()
+
+
 def get_session_context(
     db_path: Path,
     target: str,
     *,
     seq: int | None = None,
     window: int = 5,
+    limit: int = 20,
     branch: bool = False,
+    roles: tuple[str, ...] = (),
+    include_empty: bool = False,
 ) -> dict[str, Any]:
     """
     Fetch surrounding messages for a session, optionally following its parent_id branch
@@ -483,7 +539,10 @@ def get_session_context(
         target (str): session_key, source_path, session_id, or unique prefix
         seq (int | None): Center message sequence number (default: start of session)
         window (int): Number of messages before and after seq when branch is False
+        limit (int): Maximum messages returned when seq is None and branch is False
         branch (bool): Walk ancestor/descendant lineage via parent_id instead of flat seq window
+        roles (tuple[str, ...]): Optional role filter applied to returned messages
+        include_empty (bool): Include empty tool-only assistant turns when True
 
     Returns:
         Dictionary with session metadata, ordered message rows, and any branch_points on the path
@@ -491,7 +550,7 @@ def get_session_context(
     branch_points: list[dict[str, Any]] = []
     with open_db(db_path, read_only=True) as con:
         session_row = resolve_session(con, target)
-        session_key = session_row["session_key"]
+        session_key = str(session_row["session_key"])
 
         if branch and seq is not None:
             all_rows = con.execute(
@@ -504,33 +563,120 @@ def get_session_context(
                 (session_key,),
             ).fetchall()
             selected, branch_points = _select_branch_rows(all_rows, seq)
-        elif seq is None:
-            selected = con.execute(
-                """
-                SELECT seq, line_no, entry_id, parent_id, role, timestamp, model, text
-                FROM messages
-                WHERE session_key = ?
-                ORDER BY seq ASC
-                LIMIT ?
-                """,
-                (session_key, max(1, window * 2)),
-            ).fetchall()
+            selected = _filter_context_rows(selected, roles=roles, include_empty=include_empty)
         else:
-            selected = con.execute(
-                """
-                SELECT seq, line_no, entry_id, parent_id, role, timestamp, model, text
-                FROM messages
-                WHERE session_key = ? AND seq BETWEEN ? AND ?
-                ORDER BY seq ASC
-                """,
-                (session_key, max(0, seq - window), seq + window),
-            ).fetchall()
+            selected = _query_flat_context(
+                con,
+                session_key,
+                seq=seq,
+                window=window,
+                limit=limit,
+                roles=roles,
+                include_empty=include_empty,
+            )
 
         return {
             "session": dict(session_row),
             "messages": [dict(row) for row in selected],
             "branch_points": branch_points,
         }
+
+
+def list_sessions(
+    db_path: Path,
+    *,
+    agents: tuple[str, ...] = (),
+    project: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    tool: str | None = None,
+    has_errors: bool = False,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """
+    Browse indexed sessions ordered by most recent activity without requiring a search keyword
+
+    Args:
+        db_path (Path): SQLite database path
+        agents (tuple[str, ...]): Optional agent filter
+        project (str | None): Optional project or cwd substring filter
+        since (str | None): Include sessions ending on or after ISO date/timestamp
+        until (str | None): Include sessions starting on or before ISO date/timestamp
+        tool (str | None): Include sessions that invoked this tool name
+        has_errors (bool): Include only sessions with tool errors
+        limit (int): Maximum sessions returned
+
+    Returns:
+        Dictionary with ordered session rows including first_user_preview
+    """
+    clauses: list[str] = []
+    params: list[Any] = []
+
+    if agents:
+        placeholders = ", ".join("?" for _ in agents)
+        clauses.append(f"s.agent IN ({placeholders})")
+        params.extend(agents)
+    if project:
+        pattern = f"%{project}%"
+        clauses.append("(lower(coalesce(s.project, '')) LIKE lower(?) OR lower(coalesce(s.cwd, '')) LIKE lower(?))")
+        params.extend([pattern, pattern])
+    if since:
+        clauses.append("s.ended_at >= ?")
+        params.append(since)
+    if until:
+        until_bound = f"{until}T23:59:59.999Z" if len(until) == 10 else until
+        clauses.append("s.started_at <= ?")
+        params.append(until_bound)
+    if has_errors:
+        clauses.append("s.tool_error_count > 0")
+    if tool:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM tool_calls tc "
+            "WHERE tc.session_key = s.session_key AND lower(tc.tool_name) = lower(?))"
+        )
+        params.append(tool)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    sql = f"""
+    SELECT
+        s.session_key,
+        s.source_path,
+        s.session_id,
+        s.agent,
+        s.project,
+        s.cwd,
+        s.git_branch,
+        s.git_commit,
+        s.started_at,
+        s.ended_at,
+        s.message_count,
+        s.user_message_count,
+        s.tool_call_count,
+        s.tool_error_count,
+        (
+            SELECT m.text FROM messages m
+            WHERE m.session_key = s.session_key AND m.role = 'user' AND m.text != ''
+            ORDER BY m.seq ASC
+            LIMIT 1
+        ) AS first_user_text
+    FROM sessions s
+    {where_sql}
+    ORDER BY s.ended_at DESC, s.started_at DESC
+    LIMIT ?
+    """
+    params.append(max(1, limit))
+
+    with open_db(db_path, read_only=True) as con:
+        rows = con.execute(sql, params).fetchall()
+
+    results = []
+    for row in rows:
+        item = dict(row)
+        raw_first = item.pop("first_user_text") or ""
+        item["first_user_preview"] = _preview_text(str(raw_first), limit=120) if raw_first else ""
+        results.append(item)
+
+    return {"results": results}
 
 
 def _walk_ancestors(center: sqlite3.Row, by_id: dict[str, sqlite3.Row]) -> set[int]:

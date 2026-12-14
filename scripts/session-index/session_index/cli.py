@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .db import DEFAULT_DB_PATH, default_roots, get_session_context, get_stats, sync_corpus
+from .db import DEFAULT_DB_PATH, default_roots, get_session_context, get_stats, list_sessions, sync_corpus
 from .query import SearchFilters, search_index
 
 
@@ -123,6 +123,65 @@ def _cmd_search(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_list_results(results: list[dict[str, Any]], *, files_only: bool) -> None:
+    if not results:
+        print("No matching sessions found.")
+        return
+
+    if files_only:
+        for row in results:
+            date_part = (row.get("ended_at") or "")[:10]
+            project = row.get("project") or "-"
+            print(f"{date_part}\t{row['agent']}\t{project}\t{row['user_message_count']}u\t{row['source_path']}")
+        return
+
+    for idx, row in enumerate(results, start=1):
+        ended = (row.get("ended_at") or "")[:16].replace("T", " ")
+        project = row.get("project") or "-"
+        print(
+            f"{idx}. {ended} | {row['agent']} | {project} | "
+            f"user={row['user_message_count']} msgs={row['message_count']} errors={row['tool_error_count']}"
+        )
+        print(f"   {row['session_key']} ({row['source_path']})")
+        if row.get("first_user_preview"):
+            print(f"   {row['first_user_preview']}")
+
+
+def _cmd_list(args: argparse.Namespace) -> int:
+    roots = _parse_roots(args.root)
+    if not args.no_sync or not args.db.exists():
+        sync_corpus(args.db, roots)
+
+    payload = list_sessions(
+        args.db,
+        agents=tuple(args.agent or ()),
+        project=args.project,
+        since=args.since,
+        until=args.until,
+        tool=args.tool,
+        has_errors=args.has_errors,
+        limit=args.limit,
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    _print_list_results(payload["results"], files_only=args.files)
+    return 0
+
+
+def _print_branch_points(branch_points: list[dict[str, Any]]) -> None:
+    if not branch_points:
+        return
+    print("Branch points on this path (alternative continuations):")
+    for point in branch_points:
+        for alt in point["other_branches"]:
+            print(
+                f"  from seq={point['at_seq']} ({point['at_entry_id']}) -> "
+                f"seq={alt['seq']} ({alt['entry_id']}) [{alt['role']}]: {alt['preview']}"
+            )
+
+
 def _cmd_context(args: argparse.Namespace) -> int:
     roots = _parse_roots(args.root)
     if not args.db.exists():
@@ -133,7 +192,10 @@ def _cmd_context(args: argparse.Namespace) -> int:
         args.session,
         seq=args.seq,
         window=args.window,
+        limit=args.limit,
         branch=args.branch,
+        roles=tuple(args.role or ()),
+        include_empty=args.include_empty,
     )
     if args.json:
         print(json.dumps(data, indent=2))
@@ -154,14 +216,7 @@ def _cmd_context(args: argparse.Namespace) -> int:
         print(f"[seq={msg['seq']} line={msg['line_no']} {ts}] {msg['role'].upper()}{model_tag}:")
         print(body)
         print()
-    if data.get("branch_points"):
-        print("Branch points on this path (alternative continuations):")
-        for point in data["branch_points"]:
-            for alt in point["other_branches"]:
-                print(
-                    f"  from seq={point['at_seq']} ({point['at_entry_id']}) -> "
-                    f"seq={alt['seq']} ({alt['entry_id']}) [{alt['role']}]: {alt['preview']}"
-                )
+    _print_branch_points(data.get("branch_points") or [])
     return 0
 
 
@@ -237,12 +292,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--has-errors", action="store_true", help="Filter to sessions with tool errors")
     p_search.set_defaults(func=_cmd_search)
 
+    p_list = sub.add_parser("list", help="Browse indexed sessions by recency without a search keyword")
+    _add_common_flags(p_list)
+    p_list.add_argument("-n", "--limit", type=int, default=20, help="Max sessions (default: 20)")
+    p_list.add_argument("--no-sync", action="store_true", help="Skip incremental sync before listing")
+    p_list.add_argument("--files", action="store_true", help="Compact one-line-per-session output")
+    p_list.add_argument(
+        "--agent",
+        action="append",
+        choices=("pi", "claude", "codex", "agy"),
+        help="Filter by agent source (repeatable)",
+    )
+    p_list.add_argument("--project", help="Filter by project or cwd substring")
+    p_list.add_argument("--since", help="Filter sessions ending on or after ISO date/timestamp")
+    p_list.add_argument("--until", help="Filter sessions starting on or before ISO date/timestamp")
+    p_list.add_argument("--tool", help="Filter to sessions that invoked a specific tool name")
+    p_list.add_argument("--has-errors", action="store_true", help="Filter to sessions with tool errors")
+    p_list.set_defaults(func=_cmd_list)
+
     p_ctx = sub.add_parser("context", help="Inspect messages around a hit or along its parent_id branch")
     p_ctx.add_argument("session", help="session_key, source_path, session_id, or unique prefix")
     _add_common_flags(p_ctx)
     p_ctx.add_argument("--seq", type=int, help="Center message seq number")
     p_ctx.add_argument("--window", type=int, default=5, help="Messages before and after seq (default: 5)")
+    p_ctx.add_argument("-n", "--limit", type=int, default=20, help="Max messages when --seq is omitted (default: 20)")
     p_ctx.add_argument("--branch", action="store_true", help="Follow parent_id lineage instead of flat seq window")
+    p_ctx.add_argument(
+        "--role",
+        action="append",
+        choices=("user", "assistant", "branch_summary", "compact_summary"),
+        help="Filter returned messages by role (repeatable)",
+    )
+    p_ctx.add_argument(
+        "--include-empty",
+        action="store_true",
+        help="Include empty tool-only assistant turns (omitted by default)",
+    )
     p_ctx.set_defaults(func=_cmd_context)
 
     p_stats = sub.add_parser("stats", help="Show corpus counts by agent and DuckDB ATTACH command")
