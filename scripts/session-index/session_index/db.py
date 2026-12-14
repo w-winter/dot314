@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import time
 from dataclasses import asdict, dataclass
@@ -14,6 +15,9 @@ from .parsers import ParsedSession, parse_session_file, should_skip_file
 DEFAULT_DB_PATH = Path.home() / ".cache" / "session-index" / "sessions.sqlite"
 SYNC_BATCH_SIZE = 200
 SCHEMA_VERSION = "1"
+SKILL_BLOCK_RE = re.compile(r'<skill\s+[^>]*name="([^"]+)"[^>]*>.*?</skill>', re.DOTALL)
+FILE_BLOCK_RE = re.compile(r'<file\s+[^>]*name="([^"]+)"[^>]*>.*?</file>', re.DOTALL)
+CAVEAT_BLOCK_RE = re.compile(r"<local-command-caveat>.*?</local-command-caveat>", re.DOTALL)
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -488,7 +492,7 @@ def _query_flat_context(
     *,
     seq: int | None,
     window: int,
-    limit: int,
+    limit: int | None,
     roles: tuple[str, ...],
     include_empty: bool,
 ) -> list[sqlite3.Row]:
@@ -505,9 +509,10 @@ def _query_flat_context(
         clauses.append("text != ''")
 
     where_sql = " AND ".join(clauses)
-    limit_sql = " LIMIT ?" if seq is None else ""
-    if seq is None:
-        params.append(max(1, limit))
+    effective_limit = limit if limit is not None else (20 if seq is None else None)
+    limit_sql = " LIMIT ?" if effective_limit is not None else ""
+    if effective_limit is not None:
+        params.append(max(1, effective_limit))
 
     return con.execute(
         f"""
@@ -520,16 +525,35 @@ def _query_flat_context(
     ).fetchall()
 
 
+def _collapse_wrappers(text: str) -> str:
+    """Collapse injected <skill>, <file>, and <local-command-caveat> XML blocks for concise skimming"""
+    cleaned = CAVEAT_BLOCK_RE.sub("", text)
+    cleaned = SKILL_BLOCK_RE.sub(lambda m: f"[skill: {m.group(1)}]", cleaned)
+    cleaned = FILE_BLOCK_RE.sub(lambda m: f"[file: {Path(m.group(1)).name or m.group(1)}]", cleaned)
+    return cleaned.strip()
+
+
+def _truncate_message_text(text: str, max_chars: int) -> str:
+    if not text:
+        return ""
+    collapsed = _collapse_wrappers(text)
+    if len(collapsed) <= max_chars:
+        return collapsed
+    overflow = len(collapsed) - max_chars
+    return f"{collapsed[:max_chars]}... (+{overflow} chars)"
+
+
 def get_session_context(
     db_path: Path,
     target: str,
     *,
     seq: int | None = None,
     window: int = 5,
-    limit: int = 20,
+    limit: int | None = None,
     branch: bool = False,
     roles: tuple[str, ...] = (),
     include_empty: bool = False,
+    max_chars: int | None = None,
 ) -> dict[str, Any]:
     """
     Fetch surrounding messages for a session, optionally following its parent_id branch
@@ -539,10 +563,11 @@ def get_session_context(
         target (str): session_key, source_path, session_id, or unique prefix
         seq (int | None): Center message sequence number (default: start of session)
         window (int): Number of messages before and after seq when branch is False
-        limit (int): Maximum messages returned when seq is None and branch is False
+        limit (int | None): Optional max messages returned (defaults to 20 when seq is None)
         branch (bool): Walk ancestor/descendant lineage via parent_id instead of flat seq window
         roles (tuple[str, ...]): Optional role filter applied to returned messages
         include_empty (bool): Include empty tool-only assistant turns when True
+        max_chars (int | None): Collapse injected XML blocks and cap each message to N chars
 
     Returns:
         Dictionary with session metadata, ordered message rows, and any branch_points on the path
@@ -564,6 +589,8 @@ def get_session_context(
             ).fetchall()
             selected, branch_points = _select_branch_rows(all_rows, seq)
             selected = _filter_context_rows(selected, roles=roles, include_empty=include_empty)
+            if limit is not None:
+                selected = selected[: max(1, limit)]
         else:
             selected = _query_flat_context(
                 con,
@@ -575,9 +602,15 @@ def get_session_context(
                 include_empty=include_empty,
             )
 
+        messages = [dict(row) for row in selected]
+        if max_chars is not None:
+            bound = max(1, max_chars)
+            for msg in messages:
+                msg["text"] = _truncate_message_text(str(msg.get("text") or ""), bound)
+
         return {
             "session": dict(session_row),
-            "messages": [dict(row) for row in selected],
+            "messages": messages,
             "branch_points": branch_points,
         }
 
@@ -655,7 +688,12 @@ def list_sessions(
         s.tool_error_count,
         (
             SELECT m.text FROM messages m
-            WHERE m.session_key = s.session_key AND m.role = 'user' AND m.text != ''
+            WHERE m.session_key = s.session_key
+              AND m.role = 'user'
+              AND m.text != ''
+              AND m.text NOT LIKE '<local-command-caveat>%'
+              AND m.text NOT LIKE '<command-name>%'
+              AND m.text NOT LIKE '<local-command-stdout>%'
             ORDER BY m.seq ASC
             LIMIT 1
         ) AS first_user_text
@@ -707,7 +745,7 @@ def _walk_descendants(center: sqlite3.Row, children: dict[str, list[sqlite3.Row]
 
 
 def _preview_text(text: str, limit: int = 90) -> str:
-    compact = " ".join(text.split())
+    compact = " ".join(_collapse_wrappers(text).split())
     if not compact:
         return "[tool calls only]"
     return compact if len(compact) <= limit else compact[: limit - 3] + "..."

@@ -196,6 +196,7 @@ def _cmd_context(args: argparse.Namespace) -> int:
         branch=args.branch,
         roles=tuple(args.role or ()),
         include_empty=args.include_empty,
+        max_chars=args.max_chars,
     )
     if args.json:
         print(json.dumps(data, indent=2))
@@ -315,7 +316,13 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_flags(p_ctx)
     p_ctx.add_argument("--seq", type=int, help="Center message seq number")
     p_ctx.add_argument("--window", type=int, default=5, help="Messages before and after seq (default: 5)")
-    p_ctx.add_argument("-n", "--limit", type=int, default=20, help="Max messages when --seq is omitted (default: 20)")
+    p_ctx.add_argument("-n", "--limit", type=int, default=None, help="Max messages returned (default: 20 when --seq omitted)")
+    p_ctx.add_argument(
+        "--max-chars",
+        type=int,
+        default=None,
+        help="Collapse injected <skill>/<file> blocks and truncate each message to N chars",
+    )
     p_ctx.add_argument("--branch", action="store_true", help="Follow parent_id lineage instead of flat seq window")
     p_ctx.add_argument(
         "--role",

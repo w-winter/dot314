@@ -188,6 +188,25 @@ def _build_fixture_corpus(base: Path) -> dict[str, Path]:
                     "content": [{"type": "text", "text": "MAIN_BRANCH_FINAL_MARKER patch verified."}],
                 },
             },
+            {
+                "type": "message",
+                "id": "u_skill",
+                "parentId": "a2",
+                "timestamp": "2026-12-01T10:05:00.000Z",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                '<skill name="rp-review" location="/tmp/SKILL.md">\n'
+                                + ("SKILL_BODY_PADDING " * 200)
+                                + "\n</skill>\n\nReview the staged diff carefully"
+                            ),
+                        }
+                    ],
+                },
+            },
         ],
     )
 
@@ -257,8 +276,20 @@ def _build_fixture_corpus(base: Path) -> dict[str, Path]:
         [
             {
                 "type": "user",
-                "uuid": "csu1",
+                "uuid": "csu0",
                 "parentUuid": None,
+                "sessionId": "claude-sess-1",
+                "cwd": "/Users/ww/beta",
+                "timestamp": "2026-12-05T12:09:59.000Z",
+                "message": {
+                    "role": "user",
+                    "content": "<local-command-caveat>Caveat: local command noise</local-command-caveat>",
+                },
+            },
+            {
+                "type": "user",
+                "uuid": "csu1",
+                "parentUuid": "csu0",
                 "sessionId": "claude-sess-1",
                 "cwd": "/Users/ww/beta",
                 "timestamp": "2026-12-05T12:10:00.000Z",
@@ -638,14 +669,25 @@ def test_session_index_e2e_sync_search_context_and_duckdb(tmp_path: Path) -> Non
     assert any(m["entry_id"] == "a_tool_only" for m in json.loads(with_empty_branch.stdout)["messages"])
 
     user_only_ctx = _run_cli(
-        ["context", hit_row["session_key"], "--role", "user", "--json"],
+        ["context", hit_row["session_key"], "--role", "user", "--max-chars", "80", "--json"],
         db_path=db_path,
         roots=roots,
     )
     assert user_only_ctx.returncode == 0, user_only_ctx.stderr
     user_only_msgs = json.loads(user_only_ctx.stdout)["messages"]
-    assert len(user_only_msgs) == 1
-    assert user_only_msgs[0]["role"] == "user"
+    assert len(user_only_msgs) == 2
+    assert all(m["role"] == "user" for m in user_only_msgs)
+    assert "[skill: rp-review]" in user_only_msgs[1]["text"]
+    assert "Review the staged diff" in user_only_msgs[1]["text"]
+    assert len(user_only_msgs[1]["text"]) <= 110
+
+    capped_ctx = _run_cli(
+        ["context", hit_row["session_key"], "--seq", "0", "--window", "50", "--role", "user", "-n", "1", "--json"],
+        db_path=db_path,
+        roots=roots,
+    )
+    assert capped_ctx.returncode == 0, capped_ctx.stderr
+    assert len(json.loads(capped_ctx.stdout)["messages"]) == 1
 
     # Branch context inspection from a fork seed reports alternative sibling branch_points explicitly
     seed_ctx = _run_cli(

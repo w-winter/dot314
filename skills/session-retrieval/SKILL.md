@@ -78,11 +78,11 @@ If 2 to 3 targeted queries do not surface the right session, stop iterating and 
 
 ## Inspecting matches with `session-index context`
 
-Read the matching turn and surrounding conversation directly from the index before escalating to raw JSONL. Empty tool-only assistant turns are omitted by default; pass `--include-empty` to display them.
+Read the matching turn and surrounding conversation directly from the index before escalating to raw JSONL. Empty tool-only assistant turns are omitted by default; pass `--include-empty` to display them. Pass `--max-chars N` when skimming many turns to collapse injected `<skill>` and `<file>` XML blocks and bound each message to `N` characters.
 
 ```bash
-# Skim user prompts in a candidate session
-session-index context "<session_key_or_id>" --role user -n 30
+# Skim user prompts in a candidate session without skill/file block bloat
+session-index context "<session_key_or_id>" --role user --max-chars 240 -n 30
 
 # Surrounding messages around a hit
 session-index context "<session_key_or_id>" --seq 42 --window 5
