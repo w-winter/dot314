@@ -1,3 +1,5 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
 // Which requests come from Pi's main agent. The systemPrompt replacement
 // applies to that agent's prompt only; every other system prompt (Pi's own
 // compaction and branch summaries, an extension's one-shot call, side chat,
@@ -17,29 +19,32 @@ export interface SystemPromptOrigin {
 	cacheRetention?: string;
 }
 
-// Session ids of the Pi sessions started in this process, each with its
-// working directory, added at session_start and removed at its
-// session_shutdown (bridge-state's started lanes). On globalThis because the
-// two events can reach different module instances (`/reload` mid-session, a
-// child agent's own copy of the bridge).
-const LIVE_SESSIONS_SYMBOL = Symbol.for("kendex.pi.claude-bridge.live-pi-sessions.v2");
-
-function liveSessions(): Map<string, string> {
-	const host = globalThis as Record<symbol, unknown>;
-	let sessions = host[LIVE_SESSIONS_SYMBOL] as Map<string, string> | undefined;
-	if (!sessions) {
-		sessions = new Map<string, string>();
-		host[LIVE_SESSIONS_SYMBOL] = sessions;
-	}
-	return sessions;
+interface LiveSession {
+	cwd: string;
+	manager: ExtensionContext["sessionManager"];
 }
 
-export function notePiSessionStarted(sessionId: string, cwd: string): void {
-	liveSessions().set(sessionId, cwd);
+// The provider and the session lifecycle handlers may run in different
+// copies of the bridge, for example when a subagent loads its own copy.
+const LIVE_SESSIONS_SYMBOL = Symbol.for("kendex.pi.claude-bridge.live-pi-sessions.v3");
+
+function liveSessions(): Map<string, LiveSession> {
+	// SAFETY: Only this module writes the versioned symbol, always with a map of live Pi sessions.
+	const host = globalThis as typeof globalThis & { [LIVE_SESSIONS_SYMBOL]?: Map<string, LiveSession> };
+	if (host[LIVE_SESSIONS_SYMBOL] === undefined) host[LIVE_SESSIONS_SYMBOL] = new Map<string, LiveSession>();
+	return host[LIVE_SESSIONS_SYMBOL];
+}
+
+export function notePiSessionStarted(sessionId: string, session: LiveSession): void {
+	liveSessions().set(sessionId, session);
 }
 
 export function notePiSessionEnded(sessionId: string): void {
 	liveSessions().delete(sessionId);
+}
+
+export function livePiSession(sessionId: string | undefined): LiveSession | undefined {
+	return sessionId === undefined ? undefined : liveSessions().get(sessionId);
 }
 
 /** The working directory of the Pi session a request belongs to. Pi passes
@@ -49,7 +54,8 @@ export function notePiSessionEnded(sessionId: string): void {
  *  started in the process's directory would name the parent's checkout. A
  *  request from a session this process did not start uses the process's. */
 export function piSessionCwd(sessionId: string | undefined): string {
-	return (sessionId === undefined ? undefined : liveSessions().get(sessionId)) ?? process.cwd();
+	const session = livePiSession(sessionId);
+	return session === undefined ? process.cwd() : session.cwd;
 }
 
 /**

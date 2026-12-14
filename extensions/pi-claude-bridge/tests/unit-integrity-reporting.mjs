@@ -6,9 +6,12 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { getSessionPath, parseJsonlFile } from "cc-session-io";
 import { QueryContext } from "../src/query-state.js";
 import { __testGetBridgeIntegrityState, __testSetBridgeIntegrityState, INTEGRITY_CUSTOM_TYPE, appendIntegrityEntry, reapStaleQueuedResults, reportToolResultMismatch } from "../src/index.js";
-import { setExtensionApi } from "../src/bridge-state.js";
+import { markSessionForRebuild, recordStartedLane, setExtensionApi, takeStartedLane } from "../src/bridge-state.js";
+import { syncSharedSession } from "../src/session-persistence.js";
 import { notePromptSource, takeAgentNotice } from "../src/agent-notice.js";
 import { runInRequestLane } from "../src/request-lane.js";
 import { withAgentNotices } from "./lib/agent-notices.mjs";
@@ -132,6 +135,54 @@ describe("integrity entries persisted to the pi session", () => {
 		delete process.env.CLAUDE_BRIDGE_DIAG_PATH;
 		rmSync(dir, { recursive: true, force: true });
 	});
+
+	it("reports results on another branch once, keeps their output private and warns about new gaps", () => withAgentNotices(() => {
+		const manager = SessionManager.inMemory(dir);
+		const id = manager.getSessionId();
+		recordStartedLane(manager, id, dir);
+		setExtensionApi({ appendEntry: (type, data) => manager.appendCustomEntry(type, data) });
+		notePromptSource(id, true);
+		const call = (name, id) => ({ type: "toolCall", name, id, arguments: {} });
+		const rebuild = () => runInRequestLane(id, () => {
+			markSessionForRebuild({ reason: "history-replaced" });
+			const { sessionId } = syncSharedSession(manager.buildSessionContext().messages, dir, undefined, undefined,
+				{ accountProfileId: "test", claudeConfigDir: dir }, { fork: false });
+			return parseJsonlFile(getSessionPath(sessionId, dir, dir))
+				.filter((record) => record.type === "user" && Array.isArray(record.message.content))
+				.flatMap((record) => record.message.content.filter((block) => block.type === "tool_result"));
+		});
+		try {
+			manager.appendMessage({ role: "user", content: "start" });
+			const split = manager.appendMessage({ role: "assistant", stopReason: "toolUse", content: [call("bash", "a:1")] });
+			manager.appendMessage({ role: "toolResult", toolCallId: "a:1", toolName: "bash", content: [{ type: "text", text: "other branch output" }] });
+			manager.branch(split);
+			manager.appendMessage({ role: "user", content: "try another way" });
+			const results = rebuild();
+			assert.deepEqual(notifications.map((n) => n.level), ["info"]);
+			assert.match(notifications[0].message, /another branch/i);
+			assert.equal(takeAgentNotice(id), undefined);
+			assert.equal(results.length, 1);
+			assert.equal(results[0].is_error, true);
+			assert.doesNotMatch(results[0].content, /other branch output|lost|interrupted/i);
+
+			manager.branch(split);
+			manager.appendMessage({ role: "user", content: "try again" });
+			assert.deepEqual(rebuild(), results);
+			assert.equal(notifications.length, 1);
+
+			manager.appendMessage({ role: "assistant", stopReason: "toolUse", content: [call("read", "b")] });
+			manager.appendMessage({ role: "user", content: "continue" });
+			assert.equal(rebuild().length, 2);
+			assert.equal(notifications[1].level, "warning");
+			assert.match(notifications[1].message, /read/i);
+			assert.doesNotMatch(notifications[1].message, /bash|lost|interrupted/i);
+			assert.deepEqual(takeAgentNotice(id)?.message.details.kinds, ["repair_tool_pairing_synthetic_results"]);
+			rebuild();
+			assert.equal(notifications.length, 2);
+		} finally {
+			takeStartedLane(manager);
+		}
+	}));
 
 	it("a mismatch report is persisted as a claude-bridge-integrity entry", () => {
 		reportToolResultMismatch(makeMismatchContext(), "query teardown", "/repo");

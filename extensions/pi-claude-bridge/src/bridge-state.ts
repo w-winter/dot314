@@ -1,11 +1,13 @@
-import { type ExtensionAPI, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, type ExtensionUIContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { z } from "zod";
 import { debug, diagDump, diagGuidance } from "./debug.ts";
 import { noteAnomaly } from "./agent-notice.ts";
 import { UNVERIFIED_HISTORY_DIGEST } from "./history-digest.ts";
-import { notePiSessionEnded, notePiSessionStarted } from "./pi-sessions.ts";
+import { livePiSession, notePiSessionEnded, notePiSessionStarted } from "./pi-sessions.ts";
 import { type QueryContext } from "./query-state.ts";
 import { currentRequestLaneId } from "./request-lane.ts";
 import { type RateLimitNoticeState } from "./rate-limit.ts";
+import { mapToolName } from "./tool-mapping.ts";
 import { summarizeMissingToolNames, type MissingToolResult } from "./tool-pairing-audit.ts";
 
 /** Why a record was marked needsRebuild, for the debug log's syncResult and
@@ -158,9 +160,9 @@ function startedLaneStore(): WeakMap<object, string> {
 	return store;
 }
 
-export function recordStartedLane(sessionManager: object, sessionId: string, cwd: string): void {
+export function recordStartedLane(sessionManager: ExtensionContext["sessionManager"], sessionId: string, cwd: string): void {
 	startedLaneStore().set(sessionManager, sessionId);
-	notePiSessionStarted(sessionId, cwd);
+	notePiSessionStarted(sessionId, { cwd, manager: sessionManager });
 }
 
 /** The lane recorded at this manager's session_start, removed as it is read —
@@ -310,33 +312,81 @@ function compactToolNameSummary(names: Array<{ name: string; count: number }>, l
 	return shown;
 }
 
-/** Reports lost tool results about to be replaced by explicit error
- *  placeholders. */
-export function reportSyntheticToolResultRepair(missing: MissingToolResult[], context: Record<string, unknown>): void {
+const OTHER_BRANCH = "tool_results_on_other_branch";
+const MISSING_RESULT = "repair_tool_pairing_synthetic_results";
+const repairEntry = z.object({
+	label: z.enum([OTHER_BRANCH, MISSING_RESULT]),
+	sampledToolCallIds: z.array(z.string()),
+});
+
+function recordedResultIds(entries: SessionEntry[]): Set<string> {
+	const ids = new Set<string>();
+	for (const entry of entries) {
+		if (entry.type === "message" && entry.message.role === "toolResult") ids.add(entry.message.toolCallId);
+	}
+	return ids;
+}
+
+// Check the raw branch because a context edit can hide a result from Claude
+// even when Pi recorded it on the active branch.
+function toolRepairHistory(sanitizedIds: ReadonlyMap<string, string>) {
+	const elsewhere = new Set<string>();
+	const reported = { [OTHER_BRANCH]: new Set<string>(), [MISSING_RESULT]: new Set<string>() };
+	const session = livePiSession(currentRequestLaneId());
+	if (session === undefined) return { elsewhere, reported };
+
+	const entries = session.manager.getEntries();
+	const allResults = recordedResultIds(entries);
+	const activeResults = recordedResultIds(session.manager.getBranch());
+	for (const [raw, id] of sanitizedIds) {
+		if (allResults.has(raw) && !activeResults.has(raw)) elsewhere.add(id);
+	}
+	for (const entry of entries) {
+		if (entry.type !== "custom" || entry.customType !== INTEGRITY_CUSTOM_TYPE) continue;
+		const prior = repairEntry.safeParse(entry.data);
+		if (!prior.success) continue;
+		for (const id of prior.data.sampledToolCallIds) reported[prior.data.label].add(id);
+	}
+	return { elsewhere, reported };
+}
+
+interface RepairContext {
+	cwd: string | undefined;
+	messageCount: number;
+	anthropicMessageCount: number;
+	sessionId: string;
+	jsonlPath: string;
+}
+
+/** Report each gap once per Pi session and cause, even across tree navigation. */
+export function reportSyntheticToolResultRepair(missing: MissingToolResult[], sanitizedIds: ReadonlyMap<string, string>, context: RepairContext): void {
 	try {
-		if (missing.length === 0) return;
-		const toolNames = summarizeMissingToolNames(missing);
-		const toolNameSummary = compactToolNameSummary(toolNames);
-		const sampledToolCallIds = missing.slice(0, 50).map((item) => item.id);
-		diagDump("repair_tool_pairing_synthetic_results", {
-			count: missing.length,
-			toolNames,
-			sampledToolCallIds,
-			missing: missing.slice(0, 50),
-			...context,
-		});
-		noteAnomaly("repair_tool_pairing_synthetic_results");
-		appendIntegrityEntry("repair_tool_pairing_synthetic_results", {
-			count: missing.length,
-			toolNames,
-			sampledToolCallIds: sampledToolCallIds.slice(0, 12),
-		});
-		safeNotify(
-			`Claude bridge: ${missing.length} missing tool result(s) repaired with an explicit error placeholder` +
-			`${toolNameSummary.length ? ` for ${toolNameSummary.join(", ")}` : ""}. ` +
-			`Real tool output was lost before Claude session import; ${diagGuidance()}.`,
-			"error",
-		);
+		const { elsewhere, reported } = toolRepairHistory(sanitizedIds);
+		const cause = (id: string) => elsewhere.has(id) ? OTHER_BRANCH : MISSING_RESULT;
+		for (const label of [OTHER_BRANCH, MISSING_RESULT] as const) {
+			const group = missing.filter(({ id }) => cause(id) === label);
+			if (!group.length) continue;
+			const sample = group.slice(0, 50);
+			diagDump(label, {
+				count: group.length,
+				toolNames: summarizeMissingToolNames(group),
+				sampledToolCallIds: sample.map((item) => item.id),
+				missing: sample,
+				...context,
+			});
+			const fresh = group.filter(({ id }) => !reported[label].has(id));
+			if (!fresh.length) continue;
+			const toolNames = summarizeMissingToolNames(fresh);
+			appendIntegrityEntry(label, { count: fresh.length, toolNames, sampledToolCallIds: fresh.map(({ id }) => id) });
+			const piNames = toolNames.map(({ name, count }) => ({ name: mapToolName(name), count }));
+			const tools = compactToolNameSummary(piNames).join(", ");
+			if (label === OTHER_BRANCH) {
+				safeNotify(`Claude bridge: Pi recorded tool output on another branch (${tools}). Claude will continue without it.`, "info");
+			} else {
+				noteAnomaly(label);
+				safeNotify(`Claude bridge: No output was available to Claude for ${tools}. Check for side effects before retrying. For details, ${diagGuidance()}.`, "warning");
+			}
+		}
 	} catch (error) {
 		debug("reportSyntheticToolResultRepair failed:", error);
 	}

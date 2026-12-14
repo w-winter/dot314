@@ -121,10 +121,9 @@ export function findUnpairedToolUses(messages: Array<{ role?: string; content?: 
 	return missing;
 }
 
-export const LOST_TOOL_RESULT_TEXT =
-	"Claude bridge: the result of this tool call was lost before the session was rebuilt "
-	+ "(the turn was interrupted). Treat the call as failed — it may or may not have executed. "
-	+ "Re-run the tool if its output is still needed.";
+const MISSING_TOOL_RESULT_TEXT =
+	"Claude bridge: This conversation has no result for this tool call. Treat the call as failed. "
+	+ "It may have run, so check for side effects before retrying.";
 
 /**
  * Insert explicit, bridge-authored error results for every unpaired tool_use,
@@ -143,7 +142,7 @@ export function insertLostToolResultPlaceholders(
 	messages: Array<{ role?: string; content?: unknown }>,
 	missing: MissingToolResult[],
 ): void {
-	const block = (id: string) => ({ type: "tool_result", tool_use_id: id, content: LOST_TOOL_RESULT_TEXT, is_error: true });
+	const block = (id: string) => ({ type: "tool_result", tool_use_id: id, content: MISSING_TOOL_RESULT_TEXT, is_error: true });
 	const byAssistant = new Map<number, MissingToolResult[]>();
 	for (const item of missing) {
 		const group = byAssistant.get(item.assistantIndex) ?? [];

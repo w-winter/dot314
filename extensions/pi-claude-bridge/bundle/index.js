@@ -17869,30 +17869,136 @@ function sharedHistoryMatches(record2, messages, promptStart) {
 }
 
 // src/pi-sessions.ts
-var LIVE_SESSIONS_SYMBOL = /* @__PURE__ */ Symbol.for("kendex.pi.claude-bridge.live-pi-sessions.v2");
+var LIVE_SESSIONS_SYMBOL = /* @__PURE__ */ Symbol.for("kendex.pi.claude-bridge.live-pi-sessions.v3");
 function liveSessions() {
   const host = globalThis;
-  let sessions = host[LIVE_SESSIONS_SYMBOL];
-  if (!sessions) {
-    sessions = /* @__PURE__ */ new Map();
-    host[LIVE_SESSIONS_SYMBOL] = sessions;
-  }
-  return sessions;
+  if (host[LIVE_SESSIONS_SYMBOL] === void 0) host[LIVE_SESSIONS_SYMBOL] = /* @__PURE__ */ new Map();
+  return host[LIVE_SESSIONS_SYMBOL];
 }
-function notePiSessionStarted(sessionId, cwd) {
-  liveSessions().set(sessionId, cwd);
+function notePiSessionStarted(sessionId, session) {
+  liveSessions().set(sessionId, session);
 }
 function notePiSessionEnded(sessionId) {
   liveSessions().delete(sessionId);
 }
+function livePiSession(sessionId) {
+  return sessionId === void 0 ? void 0 : liveSessions().get(sessionId);
+}
 function piSessionCwd(sessionId) {
-  return (sessionId === void 0 ? void 0 : liveSessions().get(sessionId)) ?? process.cwd();
+  const session = livePiSession(sessionId);
+  return session === void 0 ? process.cwd() : session.cwd;
 }
 function piMainPromptEvidence(origin) {
   if (!origin) return void 0;
   if (origin.preamble !== void 0) return "sections";
   if (origin.sessionId !== void 0 && origin.cacheRetention !== "none" && liveSessions().has(origin.sessionId)) return "session";
   return void 0;
+}
+
+// src/tool-mapping.ts
+import { createHash as createHash3 } from "node:crypto";
+var MAX_QUALIFIED_TOOL_NAME = 128;
+var MAX_ALIAS_LENGTH = MAX_QUALIFIED_TOOL_NAME - MCP_TOOL_PREFIX.length;
+var SAFE_TOOL_NAME = /^[A-Za-z0-9_-]+$/;
+var HASH_LENGTH = 8;
+function isServableAsIs(name) {
+  return SAFE_TOOL_NAME.test(name) && name.length <= MAX_ALIAS_LENGTH;
+}
+function derivedAlias(name, attempt) {
+  const hash2 = createHash3("sha256").update(attempt === 0 ? name : `${name}\0${attempt}`).digest("hex").slice(0, HASH_LENGTH);
+  const readable = name.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, MAX_ALIAS_LENGTH - HASH_LENGTH - 1);
+  return `${readable}_${hash2}`;
+}
+function mcpToolAliases(names, owned = /* @__PURE__ */ new Map()) {
+  const unique2 = [...new Set(names)];
+  const aliases = /* @__PURE__ */ new Map();
+  const reserved = new Set([...owned.values()].map((alias) => alias.toLowerCase()));
+  const taken = new Set(reserved);
+  for (const name of unique2) {
+    const alias = owned.get(name);
+    if (alias !== void 0) aliases.set(name, alias);
+  }
+  for (const name of unique2) {
+    if (aliases.has(name) || !isServableAsIs(name) || reserved.has(name.toLowerCase())) continue;
+    aliases.set(name, name);
+    taken.add(name.toLowerCase());
+  }
+  for (const name of unique2.filter((candidate) => !aliases.has(candidate)).sort()) {
+    let attempt = 0;
+    let alias = derivedAlias(name, attempt);
+    while (taken.has(alias.toLowerCase())) alias = derivedAlias(name, ++attempt);
+    aliases.set(name, alias);
+    taken.add(alias.toLowerCase());
+  }
+  return aliases;
+}
+var SDK_TO_PI_TOOL_NAME = {
+  read: "read",
+  write: "write",
+  edit: "edit",
+  bash: "bash"
+};
+var BRIDGED_TOOL_PREFIXES = [
+  MCP_TOOL_PREFIX,
+  `mcp__${MCP_SERVER_NAME.replace(/-/g, "_")}__`,
+  `mcp/${MCP_SERVER_NAME}/`,
+  `mcp/${MCP_SERVER_NAME.replace(/-/g, "_")}/`
+];
+function bridgedToolSuffix(normalized) {
+  const prefix = BRIDGED_TOOL_PREFIXES.find((candidate) => normalized.startsWith(candidate));
+  return prefix ? normalized.slice(prefix.length) : void 0;
+}
+function isForeignMcpTool(name) {
+  if (typeof name !== "string") return false;
+  const normalized = name.toLowerCase();
+  return (normalized.startsWith("mcp__") || normalized.startsWith("mcp/")) && bridgedToolSuffix(normalized) === void 0;
+}
+var authoritativeManifests = /* @__PURE__ */ new WeakSet();
+function markAuthoritativeManifest(customToolNameToPi) {
+  authoritativeManifests.add(customToolNameToPi);
+}
+function isPiDispatchable(name, customToolNameToPi) {
+  if (typeof name !== "string" || !name) return false;
+  const normalized = name.toLowerCase();
+  const hasManifest = Boolean(customToolNameToPi?.size) || customToolNameToPi !== void 0 && authoritativeManifests.has(customToolNameToPi);
+  if (customToolNameToPi?.has(name) || customToolNameToPi?.has(normalized)) return true;
+  const bridgedSuffix = bridgedToolSuffix(normalized);
+  if (bridgedSuffix !== void 0) {
+    if (!hasManifest) return true;
+    return customToolNameToPi?.has(`${MCP_TOOL_PREFIX}${bridgedSuffix}`) ?? false;
+  }
+  if (isForeignMcpTool(name)) return false;
+  if (isMcpResourceTool(name)) return true;
+  return !hasManifest;
+}
+function mapToolName(name, customToolNameToPi) {
+  const normalized = name.toLowerCase();
+  const builtin = SDK_TO_PI_TOOL_NAME[normalized];
+  if (builtin) return builtin;
+  if (customToolNameToPi) {
+    const mapped = customToolNameToPi.get(name) ?? customToolNameToPi.get(normalized);
+    if (mapped) return mapped;
+  }
+  const bridgedSuffix = bridgedToolSuffix(normalized);
+  if (bridgedSuffix !== void 0) {
+    return customToolNameToPi?.get(`${MCP_TOOL_PREFIX}${bridgedSuffix}`) ?? bridgedSuffix;
+  }
+  return name;
+}
+var SDK_KEY_RENAMES = {
+  read: { file_path: "path" },
+  write: { file_path: "path" },
+  edit: { file_path: "path", old_string: "oldText", new_string: "newText", old_text: "oldText", new_text: "newText" }
+};
+function mapToolArgs(toolName, args) {
+  const input = args ?? {};
+  const renames = SDK_KEY_RENAMES[toolName.toLowerCase()];
+  const result = {};
+  for (const [key, value] of Object.entries(input)) {
+    const piKey = renames?.[key] ?? key;
+    if (!(piKey in result)) result[piKey] = value;
+  }
+  return result;
 }
 
 // src/tool-pairing-audit.ts
@@ -17965,9 +18071,9 @@ function findUnpairedToolUses(messages) {
   }
   return missing;
 }
-var LOST_TOOL_RESULT_TEXT = "Claude bridge: the result of this tool call was lost before the session was rebuilt (the turn was interrupted). Treat the call as failed \u2014 it may or may not have executed. Re-run the tool if its output is still needed.";
+var MISSING_TOOL_RESULT_TEXT = "Claude bridge: This conversation has no result for this tool call. Treat the call as failed. It may have run, so check for side effects before retrying.";
 function insertLostToolResultPlaceholders(messages, missing) {
-  const block = (id) => ({ type: "tool_result", tool_use_id: id, content: LOST_TOOL_RESULT_TEXT, is_error: true });
+  const block = (id) => ({ type: "tool_result", tool_use_id: id, content: MISSING_TOOL_RESULT_TEXT, is_error: true });
   const byAssistant = /* @__PURE__ */ new Map();
   for (const item of missing) {
     const group = byAssistant.get(item.assistantIndex) ?? [];
@@ -18060,7 +18166,7 @@ function startedLaneStore() {
 }
 function recordStartedLane(sessionManager, sessionId, cwd) {
   startedLaneStore().set(sessionManager, sessionId);
-  notePiSessionStarted(sessionId, cwd);
+  notePiSessionStarted(sessionId, { cwd, manager: sessionManager });
 }
 function takeStartedLane(sessionManager) {
   const store2 = startedLaneStore();
@@ -18154,29 +18260,66 @@ function compactToolNameSummary(names, limit = 12) {
   if (names.length > limit) shown.push(`+${names.length - limit} more`);
   return shown;
 }
-function reportSyntheticToolResultRepair(missing, context) {
+var OTHER_BRANCH = "tool_results_on_other_branch";
+var MISSING_RESULT = "repair_tool_pairing_synthetic_results";
+var repairEntry = external_exports.object({
+  label: external_exports.enum([OTHER_BRANCH, MISSING_RESULT]),
+  sampledToolCallIds: external_exports.array(external_exports.string())
+});
+function recordedResultIds(entries) {
+  const ids = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    if (entry.type === "message" && entry.message.role === "toolResult") ids.add(entry.message.toolCallId);
+  }
+  return ids;
+}
+function toolRepairHistory(sanitizedIds) {
+  const elsewhere = /* @__PURE__ */ new Set();
+  const reported = { [OTHER_BRANCH]: /* @__PURE__ */ new Set(), [MISSING_RESULT]: /* @__PURE__ */ new Set() };
+  const session = livePiSession(currentRequestLaneId());
+  if (session === void 0) return { elsewhere, reported };
+  const entries = session.manager.getEntries();
+  const allResults = recordedResultIds(entries);
+  const activeResults = recordedResultIds(session.manager.getBranch());
+  for (const [raw, id] of sanitizedIds) {
+    if (allResults.has(raw) && !activeResults.has(raw)) elsewhere.add(id);
+  }
+  for (const entry of entries) {
+    if (entry.type !== "custom" || entry.customType !== INTEGRITY_CUSTOM_TYPE) continue;
+    const prior = repairEntry.safeParse(entry.data);
+    if (!prior.success) continue;
+    for (const id of prior.data.sampledToolCallIds) reported[prior.data.label].add(id);
+  }
+  return { elsewhere, reported };
+}
+function reportSyntheticToolResultRepair(missing, sanitizedIds, context) {
   try {
-    if (missing.length === 0) return;
-    const toolNames = summarizeMissingToolNames(missing);
-    const toolNameSummary = compactToolNameSummary(toolNames);
-    const sampledToolCallIds = missing.slice(0, 50).map((item) => item.id);
-    diagDump("repair_tool_pairing_synthetic_results", {
-      count: missing.length,
-      toolNames,
-      sampledToolCallIds,
-      missing: missing.slice(0, 50),
-      ...context
-    });
-    noteAnomaly("repair_tool_pairing_synthetic_results");
-    appendIntegrityEntry("repair_tool_pairing_synthetic_results", {
-      count: missing.length,
-      toolNames,
-      sampledToolCallIds: sampledToolCallIds.slice(0, 12)
-    });
-    safeNotify(
-      `Claude bridge: ${missing.length} missing tool result(s) repaired with an explicit error placeholder${toolNameSummary.length ? ` for ${toolNameSummary.join(", ")}` : ""}. Real tool output was lost before Claude session import; ${diagGuidance()}.`,
-      "error"
-    );
+    const { elsewhere, reported } = toolRepairHistory(sanitizedIds);
+    const cause = (id) => elsewhere.has(id) ? OTHER_BRANCH : MISSING_RESULT;
+    for (const label of [OTHER_BRANCH, MISSING_RESULT]) {
+      const group = missing.filter(({ id }) => cause(id) === label);
+      if (!group.length) continue;
+      const sample = group.slice(0, 50);
+      diagDump(label, {
+        count: group.length,
+        toolNames: summarizeMissingToolNames(group),
+        sampledToolCallIds: sample.map((item) => item.id),
+        missing: sample,
+        ...context
+      });
+      const fresh = group.filter(({ id }) => !reported[label].has(id));
+      if (!fresh.length) continue;
+      const toolNames = summarizeMissingToolNames(fresh);
+      appendIntegrityEntry(label, { count: fresh.length, toolNames, sampledToolCallIds: fresh.map(({ id }) => id) });
+      const piNames = toolNames.map(({ name, count }) => ({ name: mapToolName(name), count }));
+      const tools = compactToolNameSummary(piNames).join(", ");
+      if (label === OTHER_BRANCH) {
+        safeNotify(`Claude bridge: Pi recorded tool output on another branch (${tools}). Claude will continue without it.`, "info");
+      } else {
+        noteAnomaly(label);
+        safeNotify(`Claude bridge: No output was available to Claude for ${tools}. Check for side effects before retrying. For details, ${diagGuidance()}.`, "warning");
+      }
+    }
   } catch (error51) {
     debug("reportSyntheticToolResultRepair failed:", error51);
   }
@@ -18315,112 +18458,6 @@ function flushConnectorCallAudit(queryCtx, reason) {
     })) appended++;
   }
   return appended;
-}
-
-// src/tool-mapping.ts
-import { createHash as createHash3 } from "node:crypto";
-var MAX_QUALIFIED_TOOL_NAME = 128;
-var MAX_ALIAS_LENGTH = MAX_QUALIFIED_TOOL_NAME - MCP_TOOL_PREFIX.length;
-var SAFE_TOOL_NAME = /^[A-Za-z0-9_-]+$/;
-var HASH_LENGTH = 8;
-function isServableAsIs(name) {
-  return SAFE_TOOL_NAME.test(name) && name.length <= MAX_ALIAS_LENGTH;
-}
-function derivedAlias(name, attempt) {
-  const hash2 = createHash3("sha256").update(attempt === 0 ? name : `${name}\0${attempt}`).digest("hex").slice(0, HASH_LENGTH);
-  const readable = name.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, MAX_ALIAS_LENGTH - HASH_LENGTH - 1);
-  return `${readable}_${hash2}`;
-}
-function mcpToolAliases(names, owned = /* @__PURE__ */ new Map()) {
-  const unique2 = [...new Set(names)];
-  const aliases = /* @__PURE__ */ new Map();
-  const reserved = new Set([...owned.values()].map((alias) => alias.toLowerCase()));
-  const taken = new Set(reserved);
-  for (const name of unique2) {
-    const alias = owned.get(name);
-    if (alias !== void 0) aliases.set(name, alias);
-  }
-  for (const name of unique2) {
-    if (aliases.has(name) || !isServableAsIs(name) || reserved.has(name.toLowerCase())) continue;
-    aliases.set(name, name);
-    taken.add(name.toLowerCase());
-  }
-  for (const name of unique2.filter((candidate) => !aliases.has(candidate)).sort()) {
-    let attempt = 0;
-    let alias = derivedAlias(name, attempt);
-    while (taken.has(alias.toLowerCase())) alias = derivedAlias(name, ++attempt);
-    aliases.set(name, alias);
-    taken.add(alias.toLowerCase());
-  }
-  return aliases;
-}
-var SDK_TO_PI_TOOL_NAME = {
-  read: "read",
-  write: "write",
-  edit: "edit",
-  bash: "bash"
-};
-var BRIDGED_TOOL_PREFIXES = [
-  MCP_TOOL_PREFIX,
-  `mcp__${MCP_SERVER_NAME.replace(/-/g, "_")}__`,
-  `mcp/${MCP_SERVER_NAME}/`,
-  `mcp/${MCP_SERVER_NAME.replace(/-/g, "_")}/`
-];
-function bridgedToolSuffix(normalized) {
-  const prefix = BRIDGED_TOOL_PREFIXES.find((candidate) => normalized.startsWith(candidate));
-  return prefix ? normalized.slice(prefix.length) : void 0;
-}
-function isForeignMcpTool(name) {
-  if (typeof name !== "string") return false;
-  const normalized = name.toLowerCase();
-  return (normalized.startsWith("mcp__") || normalized.startsWith("mcp/")) && bridgedToolSuffix(normalized) === void 0;
-}
-var authoritativeManifests = /* @__PURE__ */ new WeakSet();
-function markAuthoritativeManifest(customToolNameToPi) {
-  authoritativeManifests.add(customToolNameToPi);
-}
-function isPiDispatchable(name, customToolNameToPi) {
-  if (typeof name !== "string" || !name) return false;
-  const normalized = name.toLowerCase();
-  const hasManifest = Boolean(customToolNameToPi?.size) || customToolNameToPi !== void 0 && authoritativeManifests.has(customToolNameToPi);
-  if (customToolNameToPi?.has(name) || customToolNameToPi?.has(normalized)) return true;
-  const bridgedSuffix = bridgedToolSuffix(normalized);
-  if (bridgedSuffix !== void 0) {
-    if (!hasManifest) return true;
-    return customToolNameToPi?.has(`${MCP_TOOL_PREFIX}${bridgedSuffix}`) ?? false;
-  }
-  if (isForeignMcpTool(name)) return false;
-  if (isMcpResourceTool(name)) return true;
-  return !hasManifest;
-}
-function mapToolName(name, customToolNameToPi) {
-  const normalized = name.toLowerCase();
-  const builtin = SDK_TO_PI_TOOL_NAME[normalized];
-  if (builtin) return builtin;
-  if (customToolNameToPi) {
-    const mapped = customToolNameToPi.get(name) ?? customToolNameToPi.get(normalized);
-    if (mapped) return mapped;
-  }
-  const bridgedSuffix = bridgedToolSuffix(normalized);
-  if (bridgedSuffix !== void 0) {
-    return customToolNameToPi?.get(`${MCP_TOOL_PREFIX}${bridgedSuffix}`) ?? bridgedSuffix;
-  }
-  return name;
-}
-var SDK_KEY_RENAMES = {
-  read: { file_path: "path" },
-  write: { file_path: "path" },
-  edit: { file_path: "path", old_string: "oldText", new_string: "newText", old_text: "oldText", new_text: "newText" }
-};
-function mapToolArgs(toolName, args) {
-  const input = args ?? {};
-  const renames = SDK_KEY_RENAMES[toolName.toLowerCase()];
-  const result = {};
-  for (const [key, value] of Object.entries(input)) {
-    const piKey = renames?.[key] ?? key;
-    if (!(piKey in result)) result[piKey] = value;
-  }
-  return result;
 }
 
 // src/original-tool-inputs.ts
@@ -49175,7 +49212,7 @@ function convertAndImportMessages(session, messages, customToolNameToSdk, cwd) {
   }
   const missingToolResults = findUnpairedToolUses(anthropicMessages);
   if (missingToolResults.length > 0) {
-    reportSyntheticToolResultRepair(missingToolResults, {
+    reportSyntheticToolResultRepair(missingToolResults, sanitizedIds, {
       cwd,
       messageCount: messages.length,
       anthropicMessageCount: anthropicMessages.length,

@@ -395,7 +395,7 @@ function convertAndImportMessages(
 	// what to do. repairToolPairing still runs after (idempotent; finds nothing left).
 	const missingToolResults = findUnpairedToolUses(anthropicMessages);
 	if (missingToolResults.length > 0) {
-		reportSyntheticToolResultRepair(missingToolResults, {
+		reportSyntheticToolResultRepair(missingToolResults, sanitizedIds, {
 			cwd,
 			messageCount: messages.length,
 			anthropicMessageCount: anthropicMessages.length,
