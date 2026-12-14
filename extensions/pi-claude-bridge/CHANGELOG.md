@@ -2,6 +2,12 @@
 
 Notable changes to this fork, newest first. The fork has no version numbers yet, so changes are grouped by the date they landed on main (Pacific time). A change that took several days to finish sits under the day it was finished. Each entry says what was wrong or missing, and what the bridge does now. Most entries list the commits behind them.
 
+## 2026-12-13
+
+### Changed
+
+- Updated the Claude Agent SDK from 0.3.284 to 0.3.322 following NateMateS's contribution to nicobailon's fork. The SDK ships Claude Code 2.1.322, which supports Fable 5.2. A configured executable or one on `PATH` still takes precedence.
+
 ## 2026-11-09
 
 ### Fixed
