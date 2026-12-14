@@ -209,6 +209,7 @@ This comparison uses [Kendex's `@vanillagreen/pi-claude-bridge` 4.0.8](https://g
 - Sets the maximum MCP timeout and disables Claude Code's automatic backgrounding for Pi tools. A warning identifies calls Claude Code stopped waiting for.
 - Leaves an omitted bash timeout unset instead of injecting a 120-second limit.
 - Replaces abandoned response attempts with their retries and withdraws calls belonging to the abandoned attempt. Incomplete tool calls are excluded on completion, failure and abort paths; late siblings are delivered in a new turn rather than appended to one Pi already consumed.
+- Removes partial output Claude Code explicitly withdraws from the saved reply, including responses delivered without streaming. Pi keeps the selected model ID and reports a different serving model as `responseModel`.
 - Keeps the in-progress stream intact when producing the completed or failed message. It extends the wait for tool arguments while they are still arriving, rather than ending a call mid-stream.
 - Keeps Claude Code's file, shell and web built-ins disabled even when Pi provides no tools. Kendex 4.0.8 can restore those built-ins for an ordinary non-connector request whose Pi tools did not reach the child.
 
@@ -239,7 +240,7 @@ This comparison uses [Kendex's `@vanillagreen/pi-claude-bridge` 4.0.8](https://g
 - Adds Sonnet 5.5 and Fable 5.2 to the supported model list. Thinking "off" sends disabled thinking where supported; Pi hides that choice for Fable 5.2, Fable 5.1, Opus 5.5 and Sonnet 5.5.
 - Provides `/pi-claude models` to inspect the selected account's Claude Code picker catalog without a model request or filtering Pi's supported model list.
 - Reports the latest underlying Claude request's usage so internal requests do not multiply Pi's context estimate. Reasoning tokens and cache writes with a one-hour lifetime are reported as subsets; these counters do not measure total subscription consumption.
-- The reply retains the model id Pi requested and records a different serving model as `responseModel`; Claude Code's safety-related model switches are announced.
+- Announces when Claude Code switches the session to another model after a refusal. When Claude Code reports a terminal refusal, the error includes a `claude_refusal` diagnostic with the model and any category or replacement model the SDK supplied.
 
 ### Diagnostics and distribution
 

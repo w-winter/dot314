@@ -1772,7 +1772,8 @@ function startFreshQuery(fresh: FreshQuery, syncResult: SyncResult): AssistantMe
 		const errorMessage = Boolean(abortCtx.rejectedClaudeLimit) && failure.kind !== "usage-credits"
 			? formatRejectedClaudeLimitError(abortCtx.rejectedClaudeLimit, failure.message)
 			: failure.message;
-		noteFailedCallback(endStreamForFailure(abortCtx, { errorMessage }), errorMessage);
+		const fields = Boolean(failure.refusal) ? { diagnostics: [failure.refusal] } : undefined;
+		noteFailedCallback(endStreamForFailure(abortCtx, { errorMessage, fields }), errorMessage);
 	};
 
 	// Background consumer — runs until this attempt's query ends. Before any

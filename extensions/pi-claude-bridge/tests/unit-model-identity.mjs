@@ -17,6 +17,7 @@ import { calculateCost } from "@earendil-works/pi-ai";
 import { __testSetBridgeIntegrityState, __testSetSdkQueryFactory, streamClaudeAgentSdk } from "../src/index.ts";
 import { setExtensionApi } from "../src/bridge-state.ts";
 import { resetStack } from "../src/query-state.ts";
+import { consumeLikePi } from "./lib/pi-frame-consumer.mjs";
 
 const baseModel = {
 	api: "claude-bridge",
@@ -43,6 +44,7 @@ function fakeSdkQuery(messages) {
 		async *[Symbol.asyncIterator]() {
 			for (const message of messages) {
 				if (closed) break;
+				if (message instanceof Error) throw message;
 				yield message;
 			}
 		},
@@ -104,6 +106,138 @@ afterEach(() => {
 	setExtensionApi(undefined);
 	resetStack();
 	__testSetBridgeIntegrityState({ sharedSession: null, ui: null });
+});
+
+const completed = (uuid, id, model, text) => ({
+	type: "assistant", uuid, parent_tool_use_id: null, session_id: "native",
+	message: { id, model, role: "assistant", content: [{ type: "text", text }] },
+});
+const event = event => ({ type: "stream_event", event });
+const start = (id, model) => event({ type: "message_start", message: { id, model } });
+const end = stop_reason => [event({ type: "message_delta", delta: { stop_reason } }), event({ type: "message_stop" })];
+const streamedBlock = (block, index) => [
+	event({ type: "content_block_start", index, content_block: { type: "text", text: "" } }),
+	event({ type: "content_block_delta", index, delta: { type: "text_delta", text: block.message.content[0].text } }),
+	block,
+	event({ type: "content_block_stop", index }),
+];
+
+describe("Claude Code retractions", () => {
+	const keep = completed("u1", "m1", opus55.id, "Keep this.");
+	const drop = completed("u2", "m1", opus55.id, "Withdrawn.");
+	const reply = completed("u3", "m2", "claude-opus-4-8", "Replacement.");
+	const banner = { type: "system", subtype: "model_refusal_fallback", original_model: opus55.id, fallback_model: reply.message.model, retracted_message_uuids: ["u2", "unknown"] };
+	const replaced = { ...reply, supersedes: ["u2"] };
+	const result = { type: "result", subtype: "success", result: "Replacement." };
+
+	for (const [name, messages] of [
+		["streamed blocks identified by the fallback notice", [start("m1", opus55.id), ...streamedBlock(keep, 0), ...streamedBlock(drop, 1), banner, ...end("refusal"), start("m2", reply.message.model), ...streamedBlock(reply, 0), ...end("end_turn")]],
+		["completed messages identified by supersedes", [keep, drop, replaced]],
+		["a streamed partial followed by a completed replacement", [start("m1", opus55.id), ...streamedBlock(keep, 0), ...streamedBlock(drop, 1), ...end("refusal"), replaced]],
+		["a completed replacement after a streamed withdrawal notice", [start("m1", opus55.id), ...streamedBlock(keep, 0), ...streamedBlock(drop, 1), ...end("refusal"), banner, reply]],
+		["duplicate retractions and an unknown UUID", [keep, drop, banner, replaced, banner]],
+	]) {
+		it(`removes only the withdrawn blocks for ${name}`, async () => {
+			__testSetSdkQueryFactory(() => fakeSdkQuery([...messages, result]));
+			const { final, laggedSnapshot } = await consumeLikePi(streamClaudeAgentSdk(opus55, context));
+			assert.equal(final.stopReason, "stop");
+			assert.deepEqual(final.content.map(block => block.text), ["Keep this.", "Replacement."]);
+			assert.deepEqual(laggedSnapshot.content.map(block => block.text), ["Keep this.", "Withdrawn.", "Replacement."]);
+			assert.equal(final.model, opus55.id);
+			assert.equal(final.responseModel, reply.message.model);
+		});
+	}
+
+	it("keeps the surviving reply when the replacement stream fails", async () => {
+		__testSetSdkQueryFactory(() => fakeSdkQuery([keep, drop, banner, new Error("transport lost")]));
+		const { final } = await consumeLikePi(streamClaudeAgentSdk(opus55, context));
+		assert.equal(final.stopReason, "error");
+		assert.deepEqual(final.content.map(block => block.text), ["Keep this."]);
+	});
+
+	it("keeps a completed replacement that repeats the withdrawn text exactly", async () => {
+		__testSetSdkQueryFactory(() => fakeSdkQuery([drop, { ...replaced, message: { ...replaced.message, content: drop.message.content } }, { ...result, result: "Withdrawn." }]));
+		const { final, laggedSnapshot } = await consumeLikePi(streamClaudeAgentSdk(opus55, context));
+		assert.deepEqual(final.content.map(block => block.text), ["Withdrawn."]);
+		assert.equal(laggedSnapshot.content.length, 2);
+	});
+
+	it("does not revive a retracted completed frame on a late re-yield", async () => {
+		__testSetSdkQueryFactory(() => fakeSdkQuery([drop, replaced, drop, result]));
+		const final = finalMessage(await collect(streamClaudeAgentSdk(opus55, context)));
+		assert.equal(final.responseModel, reply.message.model);
+		assert.deepEqual(final.content.map(block => block.text), ["Replacement."]);
+	});
+
+	it("withdraws a superseded streamed tool call before Pi can dispatch it", async () => {
+		const call = { type: "tool_use", id: "tool-one", name: "mcp__custom-tools__example", input: {} };
+		const toolsAdded = [{ name: "example", description: "Test", parameters: { type: "object", properties: {} } }];
+		const input = { messages: [{ ...context.messages[0], toolsAdded }, context.messages[1]] };
+		__testSetSdkQueryFactory(() => fakeSdkQuery([
+			start("m1", opus55.id),
+			event({ type: "content_block_start", index: 0, content_block: call }),
+			{ ...drop, message: { ...drop.message, content: [call] } },
+			event({ type: "content_block_stop", index: 0 }),
+			banner, ...end("refusal"), start("m2", reply.message.model), ...streamedBlock(replaced, 0), ...end("end_turn"), result,
+		]));
+		const { final } = await consumeLikePi(streamClaudeAgentSdk(opus55, input));
+		assert.equal(final.stopReason, "stop");
+		assert.deepEqual(final.content.map(block => block.text), ["Replacement."]);
+	});
+
+	it("keeps the dated model of the replacement when a later notice names its alias", async () => {
+		const dated = { ...reply, message: { ...reply.message, model: "claude-opus-4-8-20260101" } };
+		__testSetSdkQueryFactory(() => fakeSdkQuery([drop, dated, banner, result]));
+		const final = finalMessage(await collect(streamClaudeAgentSdk(opus55, context)));
+		assert.equal(final.responseModel, dated.message.model);
+		assert.deepEqual(final.content.map(block => block.text), ["Replacement."]);
+	});
+
+	it("keeps the active replacement stream when a previous frame is retracted after the switch", async () => {
+		const next = start("m2", reply.message.model);
+		__testSetSdkQueryFactory(() => fakeSdkQuery([
+			start("m1", opus55.id), ...streamedBlock(drop, 0), ...end("refusal"),
+			next, ...streamedBlock(replaced, 0), banner, ...end("end_turn"), result,
+		]));
+		const final = finalMessage(await collect(streamClaudeAgentSdk(opus55, context)));
+		assert.deepEqual(final.content.map(block => block.text), ["Replacement."]);
+	});
+
+	it("does not apply a local model switch to the parent reply", async () => {
+		__testSetSdkQueryFactory(() => fakeSdkQuery([drop, { ...banner, scope: "local" }, { ...result, result: "Withdrawn." }]));
+		const final = finalMessage(await collect(streamClaudeAgentSdk(opus55, context)));
+		assert.equal(final.responseModel, undefined);
+		assert.deepEqual(final.content.map(block => block.text), ["Withdrawn."]);
+		assert.equal(notifications.length, 0);
+	});
+
+	it("keeps the offered model and category on a terminal refusal, not an ordinary successful reply", async () => {
+		__testSetSdkQueryFactory(() => fakeSdkQuery([
+			drop, { ...banner, api_refusal_category: "general_harms" },
+			{ type: "result", subtype: "error_during_execution", is_error: true, errors: ["Declined."], stop_reason: "refusal" },
+		]));
+		const { final } = await consumeLikePi(streamClaudeAgentSdk(opus55, context));
+		assert.equal(final.stopReason, "error");
+		assert.deepEqual(final.content, []);
+		assert.deepEqual(final.diagnostics?.find(d => d.type === "claude_refusal")?.details,
+			{ originalModel: opus55.id, fallbackModel: reply.message.model, category: "general_harms" });
+	});
+
+	it("keeps a terminal refusal and its SDK facts when the iterator subsequently throws", async () => {
+		__testSetSdkQueryFactory(() => fakeSdkQuery([
+			{ type: "system", subtype: "init", session_id: "native" },
+			keep,
+			{ type: "system", subtype: "model_refusal_no_fallback", original_model: opus55.id, api_refusal_category: "general_harms" },
+			{ type: "assistant", error: "invalid_request", message: { model: "<synthetic>", content: [{ type: "text", text: "Claude declined." }] } },
+			{ type: "result", subtype: "success", is_error: true, result: "Claude declined.", stop_reason: "refusal" },
+			new Error("SDK exited after refusal"),
+		]));
+		const { final } = await consumeLikePi(streamClaudeAgentSdk(opus55, context));
+		assert.equal(final.stopReason, "error");
+		assert.equal(final.errorMessage, "Claude declined.");
+		assert.deepEqual(final.content.map(block => block.text), ["Keep this."]);
+		assert.deepEqual(final.diagnostics?.find(d => d.type === "claude_refusal")?.details, { originalModel: opus55.id, category: "general_harms" });
+	});
 });
 
 describe("Pi model identity on bridge replies", () => {

@@ -16,6 +16,8 @@ Notable changes to this fork, newest first. The fork has no version numbers yet,
 
 - Adapted nicobailon's multipart prompt fix. A message's text blocks now reach Claude separately instead of being joined with extra newlines. A later block that starts with `/` stays ordinary text.
 
+- Adapted nicobailon's and NateMateS's handling of superseded replies and refusal diagnostics. The bridge drops withdrawn blocks from terminal messages for both streamed and completed replies, including a replacement delivered without streaming after a streamed partial.
+
 ## 2026-11-09
 
 ### Fixed

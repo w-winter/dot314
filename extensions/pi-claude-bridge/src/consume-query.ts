@@ -2,7 +2,7 @@
 // Extracted from index.ts (pure move): consumeQuery iterates one SDK query's
 // generator and pushes events into the query's captured Pi stream.
 
-import { type Model } from "@earendil-works/pi-ai";
+import { type AssistantMessageDiagnostic, type Model } from "@earendil-works/pi-ai";
 import { type query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import {
@@ -23,6 +23,7 @@ import { noteAnomaly } from "./agent-notice.ts";
 import { modelDisplayName } from "./models.ts";
 import { type QueryContext } from "./query-state.ts";
 import { RATE_LIMIT_AUTO_RESUME_EVENT, RATE_LIMIT_TOKEN, formatAllowedRateLimitWarning, formatResetTimestamp, isUsageLimitMessage, uniqueNonEmptyLines, type RejectedClaudeLimit } from "./rate-limit.ts";
+import { ReplyRetractions, refusalDiagnostic, refusalError } from "./reply-retractions.ts";
 import { abortSdkQuery, sdkQueryAbandoned } from "./query-teardown.ts";
 import { activeStreamIdleWatchdogs } from "./stream-idle-watchdog.ts";
 import { logClaudeCodeVersion } from "./versions.ts";
@@ -90,6 +91,7 @@ export interface ClaudeAttemptFailure {
 	kind?: ClaudeAccountFailureKind | "usage-credits";
 	message: string;
 	rateLimitInfo?: Record<string, unknown>;
+	refusal?: AssistantMessageDiagnostic;
 }
 
 export interface ConsumeQueryResult {
@@ -175,6 +177,8 @@ export async function consumeQuery(
 	let capturedSessionId: string | undefined;
 	let failure: ClaudeAttemptFailure | undefined;
 	let accountProbe: Promise<void> | undefined;
+	const retractions = new ReplyRetractions();
+	let refusal: AssistantMessageDiagnostic | undefined;
 	const holdFailure = (next: ClaudeAttemptFailure | undefined): void => {
 		failure = next;
 		if (attemptFailureBox) attemptFailureBox.failure = next;
@@ -242,15 +246,25 @@ export async function consumeQuery(
 					if (!failure) holdFailure({ kind: classifyClaudeFailure(sdkError), message: notice || String(sdkError) });
 					break;
 				}
+				if (!retractions.accept(queryCtx, message)) break;
 				const checkpoint = assistantCheckpointSchema.safeParse(message);
 				if (checkpoint.success) queryCtx.transcriptCheckpoint = { sessionId: checkpoint.data.session_id, uuid: checkpoint.data.uuid };
 				if (message.message.model !== "<synthetic>") queryCtx.apiResponded = true;
 				if (!streamLive && !queryCtx.turnSawToolCall) break;
+				const before = queryCtx.turnBlocks.length;
 				processAssistantMessage(message, model, customToolNameToPi, queryCtx);
+				retractions.record(queryCtx, message, before);
 				break;
 			}
 			case "result":
 				queryCtx.timing?.phase("sdkResult");
+				if (message.is_error && message.stop_reason === "refusal") {
+					// The SDK throws after an error result. Finish on the authoritative result instead.
+					holdFailure({ message: refusalError(message), refusal });
+					await Promise.race([iterator.return(undefined), abandoned]);
+					return { capturedSessionId, failure };
+				}
+				refusal = undefined;
 				if (message.subtype === "success" && message.is_error !== true) queryCtx.rejectedClaudeLimit = null;
 				// A failure signal followed by a result whose visible output already
 				// committed (e.g. the SDK's fallback-model reroute recovering after a
@@ -342,17 +356,22 @@ export async function consumeQuery(
 							});
 						});
 					}
-				} else if ((message as any).subtype === "model_refusal_fallback") {
-					const originalModel = (message as any).original_model;
-					const fallbackModel = (message as any).fallback_model;
-					updateTurnResponseModel(fallbackModel, queryCtx);
-					debug("consumeQuery: model_refusal_fallback", JSON.stringify({ originalModel, fallbackModel }));
+				} else if (message.subtype === "model_refusal_no_fallback") {
+					refusal = refusalDiagnostic(message);
+				} else if (message.subtype === "model_refusal_fallback" && message.scope !== "local") {
+					const originalModel = message.original_model;
+					const replacementModel = message.fallback_model;
+					refusal = refusalDiagnostic(message);
+					retractions.retract(queryCtx, message.retracted_message_uuids);
+					const current = queryCtx.turnOutput.responseModel ?? queryCtx.turnOutput.model;
+					if (current === originalModel) updateTurnResponseModel(replacementModel, queryCtx);
+					debug("consumeQuery: model_refusal_fallback", JSON.stringify({ originalModel, replacementModel }));
 					// Announce every reroute: Claude Code picks the target per refusal
 					// category (Opus 5.5 can land on Opus 5 or Opus 4.8), not only the
 					// fallback model the bridge configures.
-					if (typeof fallbackModel === "string" && typeof originalModel === "string" && fallbackModel !== originalModel) {
+					if (replacementModel !== originalModel) {
 						safeNotify(
-							`Pi Claude switched ${modelDisplayName(originalModel)} to ${modelDisplayName(fallbackModel)} after Claude Code safety fallback.`,
+							`Pi Claude switched ${modelDisplayName(originalModel)} to ${modelDisplayName(replacementModel)} after Claude Code safety fallback.`,
 							"info",
 						);
 					}

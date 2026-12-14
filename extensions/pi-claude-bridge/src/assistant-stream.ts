@@ -328,43 +328,54 @@ function discardAbandonedAttempt(c: QueryContext, why: "restreamed" | "non-strea
 	attempt.open = false;
 	// A turn that already ended holds a message Pi owns; leave it untouched.
 	if (!c.currentPiStream || !c.turnOutput) return;
-	const discarded: Array<{ index: number; type: string; id?: string; withdrawn?: true }> = [];
+	const discarded = discardReplyBlocks(c, attempt.slots);
+	c.childExecutedStreamIndexes.clear();
+	c.suppressedStreamIndexes.clear();
+	debug("discardAbandonedAttempt", { why, replacementId, messageId: attempt.id, count: discarded.length });
+	diagDump("stream_attempt_abandoned", { why, messageId: attempt.id, replacementMessageId: replacementId, discarded });
+}
+
+type DiscardedBlock = { index: number; type: string; id?: string; withdrawn?: true };
+
+function discardBlock(c: QueryContext, index: number): DiscardedBlock | null {
+	const block = c.turnOutput.content[index];
+	if (!Boolean(block) || !isLiveBlock(block)) return null;
+	const entry: DiscardedBlock = { index, type: block.type };
+	if (block.type === "toolCall") {
+		const complete = !("partialJson" in block);
+		if (complete && c.forwardedToolCallIds.has(block.id)) return null;
+		if (complete && c.pendingToolCalls.has(block.id)) entry.withdrawn = true;
+		else if (complete && c.answeringToolCalls.has(block.id)) return null;
+		entry.id = block.id;
+	}
+	discardedBlocks.add(block);
+	if ("index" in block) delete block.index;
+	return entry;
+}
+
+/** Exclude withdrawn output from the terminal reply without shifting already emitted block indexes. */
+export function discardReplyBlocks(c: QueryContext, slots: Iterable<number>): DiscardedBlock[] {
+	const discarded: DiscardedBlock[] = [];
 	const droppedCallIds: string[] = [];
 	const withdrawnCallIds: string[] = [];
-	for (const idx of attempt.slots) {
-		const block = c.turnBlocks[idx];
-		if (!block || !isLiveBlock(block)) continue;
-		const completedCall = block.type === "toolCall" && !("partialJson" in block);
-		if (completedCall && c.forwardedToolCallIds.has(block.id)) continue;
-		const withdrawn = completedCall && c.pendingToolCalls.has(block.id);
-		// A handler answered by other means is already answering its own call.
-		if (completedCall && !withdrawn && c.answeringToolCalls.has(block.id)) continue;
-		if (withdrawn) withdrawnCallIds.push(block.id);
-		else if (block.type === "toolCall" && typeof block.id === "string") droppedCallIds.push(block.id);
-		discarded.push({ index: idx, type: block.type, ...(block.type === "toolCall" ? { id: block.id } : {}), ...(withdrawn ? { withdrawn: true as const } : {}) });
-		discardedBlocks.add(block);
-		// The retry reuses the same Anthropic stream indexes: this block must no
-		// longer match their deltas and stops.
-		delete block.index;
+	for (const index of slots) {
+		const entry = discardBlock(c, index);
+		if (!Boolean(entry)) continue;
+		discarded.push(entry);
+		if (Boolean(entry.withdrawn)) withdrawnCallIds.push(entry.id);
+		else if (entry.id) droppedCallIds.push(entry.id);
 	}
 	c.forgetToolCalls(droppedCallIds);
 	// Never forwardable later: should a lagging replay of one of these ids
 	// arrive, every forward path skips dead ids.
 	for (const id of droppedCallIds) c.deadToolCallIds.add(id);
 	for (const id of withdrawnCallIds) withdrawToolCall(c, id);
-	c.childExecutedStreamIndexes.clear();
-	c.suppressedStreamIndexes.clear();
-	c.turnSawToolCall = c.turnBlocks.some((b: any) => b?.type === "toolCall" && isLiveBlock(b));
+	c.turnSawToolCall = c.turnOutput.content.some(block => block.type === "toolCall" && isLiveBlock(block));
 	// An early call still waiting (the replacement's handler can run before its
 	// message_start) armed the grace timer, and nothing re-arms it once its
 	// block streams: disarmed, a stream with no terminal events never ends.
 	if (!c.turnSawToolCall && !hasWaitingEarlyCall(c)) cancelScheduledToolUseEnd(c);
-	debug(`discardAbandonedAttempt: ${why} as ${replacementId ?? "an unidentified message"}; discarded ${discarded.length} block(s) of ${attempt.id ?? "an unidentified message"}:`, discarded.map((entry) => `${entry.type}@${entry.index}${entry.id ? ` [${entry.id}]` : ""}${entry.withdrawn ? " (withdrawn)" : ""}`).join(", "));
-	// Expected cleanup: Claude Code abandoned a stalled response and asked
-	// again, and the retry is the answer. The attempt's blocks are dropped,
-	// except a completed call whose handler waits (its cancel decides), and
-	// Claude Code never starts a queued call of a discarded attempt.
-	diagDump("stream_attempt_abandoned", { why, messageId: attempt.id, replacementMessageId: replacementId, discarded });
+	return discarded;
 }
 
 /** Whether a tagged call whose handler ran before the stream recorded it is

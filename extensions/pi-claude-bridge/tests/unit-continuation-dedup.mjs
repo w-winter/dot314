@@ -100,6 +100,16 @@ async function runLikePi(sessionId) {
 
 const summarize = (content) => content.map((block) => block.type === "text" ? block.text : block.type === "thinking" ? `thinking:${block.thinking}` : `${block.type}:${block.id}`);
 
+it("a retraction in a deferred continuation cannot withdraw an earlier query's reply", async () => {
+	installQueries(
+		[init, { ...assistant("m1", [text("Earlier")]), uuid: "earlier" }, success("Earlier")],
+		[init, { ...assistant("m2", [text("Partial")]), uuid: "partial" },
+			{ ...assistant("m3", [text("Final")]), uuid: "final", supersedes: ["earlier", "partial"] }, success("Final")],
+	);
+	const done = await runLikePi("retracted-continuation");
+	assert.deepEqual(summarize(done.message.content), ["Earlier", "Final"]);
+});
+
 describe("a continuation may repeat an earlier reply", () => {
 	it("renders a streamless continuation reply that repeats the first, before its tool call", async () => {
 		installQueries(

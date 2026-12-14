@@ -18765,31 +18765,44 @@ function discardAbandonedAttempt(c, why, replacementId) {
   if (!attempt?.open) return;
   attempt.open = false;
   if (!c.currentPiStream || !c.turnOutput) return;
+  const discarded = discardReplyBlocks(c, attempt.slots);
+  c.childExecutedStreamIndexes.clear();
+  c.suppressedStreamIndexes.clear();
+  debug("discardAbandonedAttempt", { why, replacementId, messageId: attempt.id, count: discarded.length });
+  diagDump("stream_attempt_abandoned", { why, messageId: attempt.id, replacementMessageId: replacementId, discarded });
+}
+function discardBlock(c, index) {
+  const block = c.turnOutput.content[index];
+  if (!Boolean(block) || !isLiveBlock(block)) return null;
+  const entry = { index, type: block.type };
+  if (block.type === "toolCall") {
+    const complete = !("partialJson" in block);
+    if (complete && c.forwardedToolCallIds.has(block.id)) return null;
+    if (complete && c.pendingToolCalls.has(block.id)) entry.withdrawn = true;
+    else if (complete && c.answeringToolCalls.has(block.id)) return null;
+    entry.id = block.id;
+  }
+  discardedBlocks.add(block);
+  if ("index" in block) delete block.index;
+  return entry;
+}
+function discardReplyBlocks(c, slots) {
   const discarded = [];
   const droppedCallIds = [];
   const withdrawnCallIds = [];
-  for (const idx of attempt.slots) {
-    const block = c.turnBlocks[idx];
-    if (!block || !isLiveBlock(block)) continue;
-    const completedCall = block.type === "toolCall" && !("partialJson" in block);
-    if (completedCall && c.forwardedToolCallIds.has(block.id)) continue;
-    const withdrawn = completedCall && c.pendingToolCalls.has(block.id);
-    if (completedCall && !withdrawn && c.answeringToolCalls.has(block.id)) continue;
-    if (withdrawn) withdrawnCallIds.push(block.id);
-    else if (block.type === "toolCall" && typeof block.id === "string") droppedCallIds.push(block.id);
-    discarded.push({ index: idx, type: block.type, ...block.type === "toolCall" ? { id: block.id } : {}, ...withdrawn ? { withdrawn: true } : {} });
-    discardedBlocks.add(block);
-    delete block.index;
+  for (const index of slots) {
+    const entry = discardBlock(c, index);
+    if (!Boolean(entry)) continue;
+    discarded.push(entry);
+    if (Boolean(entry.withdrawn)) withdrawnCallIds.push(entry.id);
+    else if (entry.id) droppedCallIds.push(entry.id);
   }
   c.forgetToolCalls(droppedCallIds);
   for (const id2 of droppedCallIds) c.deadToolCallIds.add(id2);
   for (const id2 of withdrawnCallIds) withdrawToolCall(c, id2);
-  c.childExecutedStreamIndexes.clear();
-  c.suppressedStreamIndexes.clear();
-  c.turnSawToolCall = c.turnBlocks.some((b) => b?.type === "toolCall" && isLiveBlock(b));
+  c.turnSawToolCall = c.turnOutput.content.some((block) => block.type === "toolCall" && isLiveBlock(block));
   if (!c.turnSawToolCall && !hasWaitingEarlyCall(c)) cancelScheduledToolUseEnd(c);
-  debug(`discardAbandonedAttempt: ${why} as ${replacementId ?? "an unidentified message"}; discarded ${discarded.length} block(s) of ${attempt.id ?? "an unidentified message"}:`, discarded.map((entry) => `${entry.type}@${entry.index}${entry.id ? ` [${entry.id}]` : ""}${entry.withdrawn ? " (withdrawn)" : ""}`).join(", "));
-  diagDump("stream_attempt_abandoned", { why, messageId: attempt.id, replacementMessageId: replacementId, discarded });
+  return discarded;
 }
 function hasWaitingEarlyCall(c) {
   for (const id2 of c.earlyToolCallIds) {
@@ -54325,6 +54338,69 @@ function registerBridgeCommands(pi2) {
   });
 }
 
+// src/reply-retractions.ts
+var ReplyRetractions = class {
+  output = null;
+  slots = /* @__PURE__ */ new Map();
+  withdrawn = /* @__PURE__ */ new Set();
+  retract(c, uuids) {
+    if (!Boolean(uuids) || !Boolean(c.currentPiStream) || c.turnOutput !== this.output) return;
+    const removed = /* @__PURE__ */ new Set();
+    for (const uuid3 of uuids) {
+      const slots = this.slots.get(uuid3);
+      if (!Boolean(slots)) continue;
+      this.slots.delete(uuid3);
+      this.withdrawn.add(uuid3);
+      for (const slot of slots) removed.add(slot);
+    }
+    if (removed.size === 0) return;
+    discardReplyBlocks(c, removed);
+    const attempt = c.streamAttempt;
+    if (Boolean(attempt) && attempt.slots.some((slot) => removed.has(slot))) {
+      c.streamAttempt = null;
+      c.turnSawStreamEvent = false;
+    }
+  }
+  accept(c, message) {
+    if (this.output !== c.turnOutput) {
+      this.output = c.turnOutput;
+      this.slots.clear();
+      this.withdrawn.clear();
+    }
+    if (this.withdrawn.has(message.uuid)) return false;
+    this.retract(c, message.supersedes);
+    return true;
+  }
+  /** Streamed envelopes identify one just-completed block. A non-streamed envelope can add several. */
+  record(c, message, before) {
+    if (!Boolean(message.uuid) || this.slots.has(message.uuid) || !Boolean(c.currentPiStream)) return;
+    const slots = [];
+    for (let i = before; i < c.turnBlocks.length; i++) slots.push(i);
+    const attempt = c.streamAttempt;
+    if (slots.length === 0 && Boolean(attempt) && attempt.id === message.message.id) {
+      const last = attempt.slots.at(-1);
+      if (last !== void 0 && matchesBlock(c.turnOutput.content[last], message.message.content[0])) slots.push(last);
+    }
+    if (slots.length > 0) this.slots.set(message.uuid, slots);
+  }
+};
+function matchesBlock(block, sdk) {
+  if (!Boolean(sdk)) return false;
+  if (block.type === "text") return sdk.type === "text" && block.text === sdk.text;
+  if (block.type === "thinking") return sdk.type === "thinking" && block.thinking === sdk.thinking;
+  return sdk.type === "tool_use" && block.id === sdk.id;
+}
+function refusalDiagnostic(notice) {
+  const details = { originalModel: notice.original_model };
+  if (notice.subtype === "model_refusal_fallback") details.fallbackModel = notice.fallback_model;
+  if (notice.api_refusal_category !== void 0) details.category = notice.api_refusal_category;
+  return { type: "claude_refusal", timestamp: Date.now(), details };
+}
+function refusalError(result) {
+  const detail = result.subtype === "success" ? result.result : result.errors.join("\n");
+  return detail || "Claude declined this request.";
+}
+
 // src/consume-query.ts
 var ABANDONED = /* @__PURE__ */ Symbol("sdk-query-abandoned");
 var assistantCheckpointSchema = external_exports.object({
@@ -54402,6 +54478,8 @@ async function consumeQuery(sdkQuery2, queryCtx, customToolNameToPi, model, brid
   let capturedSessionId;
   let failure;
   let accountProbe;
+  const retractions = new ReplyRetractions();
+  let refusal;
   const holdFailure = (next) => {
     failure = next;
     if (attemptFailureBox) attemptFailureBox.failure = next;
@@ -54449,15 +54527,24 @@ async function consumeQuery(sdkQuery2, queryCtx, customToolNameToPi, model, brid
           if (!failure) holdFailure({ kind: classifyClaudeFailure(sdkError), message: notice || String(sdkError) });
           break;
         }
+        if (!retractions.accept(queryCtx, message)) break;
         const checkpoint = assistantCheckpointSchema.safeParse(message);
         if (checkpoint.success) queryCtx.transcriptCheckpoint = { sessionId: checkpoint.data.session_id, uuid: checkpoint.data.uuid };
         if (message.message.model !== "<synthetic>") queryCtx.apiResponded = true;
         if (!streamLive && !queryCtx.turnSawToolCall) break;
+        const before = queryCtx.turnBlocks.length;
         processAssistantMessage(message, model, customToolNameToPi, queryCtx);
+        retractions.record(queryCtx, message, before);
         break;
       }
       case "result":
         queryCtx.timing?.phase("sdkResult");
+        if (message.is_error && message.stop_reason === "refusal") {
+          holdFailure({ message: refusalError(message), refusal });
+          await Promise.race([iterator.return(void 0), abandoned]);
+          return { capturedSessionId, failure };
+        }
+        refusal = void 0;
         if (message.subtype === "success" && message.is_error !== true) queryCtx.rejectedClaudeLimit = null;
         const legacyRecovered = !account && !message.is_error && queryBlocks(queryCtx).length > 0;
         if (failure && message.subtype === "success" && (queryCtx.committedOutput || legacyRecovered)) {
@@ -54518,14 +54605,19 @@ async function consumeQuery(sdkQuery2, queryCtx, customToolNameToPi, model, brid
               });
             });
           }
-        } else if (message.subtype === "model_refusal_fallback") {
+        } else if (message.subtype === "model_refusal_no_fallback") {
+          refusal = refusalDiagnostic(message);
+        } else if (message.subtype === "model_refusal_fallback" && message.scope !== "local") {
           const originalModel = message.original_model;
-          const fallbackModel = message.fallback_model;
-          updateTurnResponseModel(fallbackModel, queryCtx);
-          debug("consumeQuery: model_refusal_fallback", JSON.stringify({ originalModel, fallbackModel }));
-          if (typeof fallbackModel === "string" && typeof originalModel === "string" && fallbackModel !== originalModel) {
+          const replacementModel = message.fallback_model;
+          refusal = refusalDiagnostic(message);
+          retractions.retract(queryCtx, message.retracted_message_uuids);
+          const current = queryCtx.turnOutput.responseModel ?? queryCtx.turnOutput.model;
+          if (current === originalModel) updateTurnResponseModel(replacementModel, queryCtx);
+          debug("consumeQuery: model_refusal_fallback", JSON.stringify({ originalModel, replacementModel }));
+          if (replacementModel !== originalModel) {
             safeNotify(
-              `Pi Claude switched ${modelDisplayName(originalModel)} to ${modelDisplayName(fallbackModel)} after Claude Code safety fallback.`,
+              `Pi Claude switched ${modelDisplayName(originalModel)} to ${modelDisplayName(replacementModel)} after Claude Code safety fallback.`,
               "info"
             );
           }
@@ -55809,7 +55901,8 @@ function startFreshQuery(fresh, syncResult) {
       }, `${RATE_LIMIT_TOKEN} Claude ${failure.message}; resets ${formatResetTimestamp(resetAt)}`);
     }
     const errorMessage = Boolean(abortCtx.rejectedClaudeLimit) && failure.kind !== "usage-credits" ? formatRejectedClaudeLimitError(abortCtx.rejectedClaudeLimit, failure.message) : failure.message;
-    noteFailedCallback(endStreamForFailure(abortCtx, { errorMessage }), errorMessage);
+    const fields = Boolean(failure.refusal) ? { diagnostics: [failure.refusal] } : void 0;
+    noteFailedCallback(endStreamForFailure(abortCtx, { errorMessage, fields }), errorMessage);
   };
   let reentryStream = stream;
   consumeQuery(sdkQuery2, abortCtx, customToolNameToPi, queryModel, bridgeConfig, () => wasAborted, noticeAccountKey, account, router, attemptFailure).then(async ({ capturedSessionId, failure }) => {
