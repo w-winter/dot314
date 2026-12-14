@@ -353,6 +353,8 @@
 
 - ● [`session-tab-title/`](session-tab-title/) — renames the containing Orca or Rex tab to the active named Pi session on session start and `/name`, using the durable pane identity from `ORCA_PANE_KEY` or `REX_BLOCK` to target the correct tab across split panes and restarts
 
+- ● [`pane-continue/`](pane-continue/) — makes `pi -c` in an Orca or Rex pane resume the Pi session that pane last ran, even when several panes share a working directory; requires the [`pi` shell wrapper](../shell/pi.zsh)
+
 - ● [`computer-use-toggle.ts`](computer-use-toggle.ts) — `/computer-use-toggle on|off` toggles [`pi-computer-use`](https://github.com/injaneity/pi-computer-use) and reloads Pi resources, removing its tool descriptions from system context when off
 
 - ○ [`interactive-shell.ts`](interactive-shell.ts) (upstream: [pi-mono examples](https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent/examples/extensions))

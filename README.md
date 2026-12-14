@@ -147,6 +147,7 @@ These extensions are tracked in the repository but not exported by the Pi packag
 | ● | `inline-shell.ts` |
 | ○ | `interactive-shell.ts` |
 | ● | `iterm-tab-color.ts` |
+| ● | `pane-continue/` |
 | ◐ | `plan-mode.ts` |
 | ● | `pi-codex-apply-patch-display/` |
 | ● | `poly-notify/` |
