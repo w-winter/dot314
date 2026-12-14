@@ -12,6 +12,8 @@ import type {
 } from "@earendil-works/pi-coding-agent"
 import { getLanguageFromPath, getMarkdownTheme, highlightCode, SessionManager, TreeSelectorComponent } from "@earendil-works/pi-coding-agent"
 import { Key, Markdown, matchesKey, truncateToWidth } from "@earendil-works/pi-tui"
+import { Type, type Static, type TSchema } from "typebox"
+import { Value } from "typebox/value"
 
 const TERMINAL_FLAG = "branch-out-terminal"
 const STATUS_KEY = "branch-out-terminal"
@@ -27,7 +29,8 @@ type LaunchMode = "tab" | "split"
 type StaticSplitDirection = "left" | "right" | "up" | "down"
 type RotatingSplitDirection = "clockwise" | "counterclockwise"
 type SplitDirection = StaticSplitDirection | RotatingSplitDirection
-type TerminalBackend = "orca" | "cmux" | "tmux" | "iterm" | "terminal" | "ghostty" | "unknown" | "warp"
+type TerminalBackend = "orca" | "cmux" | "tmux" | "rex" | "iterm" | "terminal" | "ghostty" | "unknown" | "warp"
+type RotatingBackend = "cmux" | "tmux" | "rex"
 
 type ModelRef = {
 	provider: string
@@ -61,7 +64,7 @@ type LayoutLeafState = {
 }
 
 type LayoutWorkspaceState = {
-	backend: "cmux" | "tmux"
+	backend: RotatingBackend
 	workspaceKey: string
 	policy: RotatingSplitDirection
 	queue: LayoutLeafState[]
@@ -159,6 +162,7 @@ function resolveSupportedSplitDirection(
 	switch (backend) {
 		case "cmux":
 		case "tmux":
+		case "rex":
 			return preferences[0]
 		case "orca":
 			return preferences.find((direction) => direction === "right" || direction === "down") ?? "right"
@@ -173,6 +177,7 @@ function detectTerminalBackend(): TerminalBackend {
 	if (process.env.ORCA_WORKTREE_ID && (process.env.ORCA_TERMINAL_HANDLE || process.env.ORCA_PANE_KEY)) return "orca"
 	if (process.env.CMUX_SOCKET_PATH) return "cmux"
 	if (process.env.TMUX) return "tmux"
+	if (process.env.REX_BLOCK) return "rex"
 	if (process.env.TERM_PROGRAM === "iTerm.app") return "iterm"
 	if (process.env.TERM_PROGRAM === "Apple_Terminal") return "terminal"
 	if (process.env.GHOSTTY_RESOURCES_DIR || normalizeModelText(process.env.TERM_PROGRAM ?? "").includes("ghostty")) {
@@ -213,7 +218,7 @@ function upsertLayoutState(state: LayoutWorkspaceState): void {
 }
 
 function getLayoutState(
-	backend: "cmux" | "tmux",
+	backend: RotatingBackend,
 	workspaceKey: string,
 	policy: RotatingSplitDirection,
 ): LayoutWorkspaceState | undefined {
@@ -1019,7 +1024,7 @@ async function getTmuxWorkspaceKey(pi: ExtensionAPI): Promise<string> {
 }
 
 async function resolveRotatingTarget(
-	backend: "cmux" | "tmux",
+	backend: RotatingBackend,
 	workspaceKey: string,
 	policy: RotatingSplitDirection,
 	currentRef: string,
@@ -1035,7 +1040,7 @@ async function resolveRotatingTarget(
 }
 
 function updateRotatingState(
-	backend: "cmux" | "tmux",
+	backend: RotatingBackend,
 	workspaceKey: string,
 	policy: RotatingSplitDirection,
 	queue: LayoutLeafState[],
@@ -1277,6 +1282,105 @@ async function openInTmux(
 	return { opened: true }
 }
 
+const REX_SHELL_FLAVOR = "com.superlogical.terminal.shell"
+
+/**
+ * Run a `rex` command that prints JSON and parse the fields this extension reads from it. A failed
+ * command throws with Rex's message, and a reply without those fields throws with the first mismatch.
+ * Schemas are built by callers on the Rex path only.
+ */
+async function rexJson<T extends TSchema>(pi: ExtensionAPI, args: string[], reply: T): Promise<Static<T>> {
+	const command = args[0] === "api" ? `rex ${args[4]}` : `rex ${args.slice(0, 2).join(" ")}`
+	const result = await pi.exec("rex", args)
+	if (result.code !== 0) throw new Error(result.stderr.trim() || `${command} failed`)
+	const value: unknown = JSON.parse(result.stdout)
+	if (!Value.Check(reply, value)) {
+		// A failed check always has at least one error.
+		const [issue] = Value.Errors(reply, value)
+		throw new Error(`${command} returned an unexpected reply: ${issue.instancePath} ${issue.message}`)
+	}
+	return value
+}
+
+/** A shell in `cwd` with the branch command typed in, so the pane stays a shell after Pi quits. */
+function rexBranchBlock(forkFile: string, cwd: string) {
+	return { block: { flavor: REX_SHELL_FLAVOR, options: { cwd, initial_input: `${buildBranchCommand(forkFile)}\n` } } }
+}
+
+async function openInRex(
+	pi: ExtensionAPI,
+	forkFile: string,
+	config: ExtensionConfig,
+	cwd: string,
+): Promise<{ opened: boolean; error?: string }> {
+	const currentBlock = process.env.REX_BLOCK
+	if (!currentBlock) return { opened: false }
+
+	if (config.launchMode === "tab") {
+		const request = { window_label: "branch", focus: !config.preserveFocus, layout: rexBranchBlock(forkFile, cwd) }
+		await rexJson(pi, ["api", "call", "-s", currentBlock, "session.new_window", JSON.stringify(request)], Type.Object({}))
+		return { opened: true }
+	}
+
+	const direction = resolveSupportedSplitDirection("rex", config.splitDirectionPreferences)
+	if (!direction) {
+		return { opened: false, error: `Split direction '${config.splitDirection}' is not supported in Rex` }
+	}
+	await splitInRex(pi, currentBlock, direction, forkFile, config.preserveFocus, cwd)
+	return { opened: true }
+}
+
+/**
+ * Split the caller's pane, or under a rotating policy the pane the policy picks next. Rotation state is
+ * kept per Rex tab, the way tmux keeps it per window.
+ */
+async function splitInRex(
+	pi: ExtensionAPI,
+	currentBlock: string,
+	direction: SplitDirection,
+	forkFile: string,
+	preserveFocus: boolean,
+	cwd: string,
+): Promise<void> {
+	// Rex leaves window_id out for a pane detached from every tab.
+	const inspected = Type.Object({ block: Type.Object({ window_id: Type.String() }) })
+	const windowId = (await rexJson(pi, ["block", "inspect", currentBlock, "--json"], inspected)).block.window_id
+	const policy = isRotatingSplitDirection(direction) ? direction : undefined
+	const existingRefs = policy ? await rexWindowBlocks(pi, currentBlock, windowId) : []
+	const queue = policy
+		? (getLayoutState("rex", windowId, policy)?.queue.filter((candidate) => existingRefs.includes(candidate.ref)) ?? [])
+		: []
+	const activeLeaf = isRotatingSplitDirection(direction)
+		? await resolveRotatingTarget("rex", windowId, direction, currentBlock, existingRefs)
+		: { ref: currentBlock, direction }
+
+	const sideBySide = activeLeaf.direction === "left" || activeLeaf.direction === "right"
+	const before = activeLeaf.direction === "left" || activeLeaf.direction === "up"
+	const request = {
+		anchor_id: activeLeaf.ref,
+		direction: sideBySide ? "horizontal" : "vertical",
+		side: before ? "before" : "after",
+		focus: !preserveFocus,
+		layout: rexBranchBlock(forkFile, cwd),
+	}
+	const createdReply = Type.Object({ block_ids: Type.Array(Type.String(), { minItems: 1 }) })
+	const created = await rexJson(pi, ["api", "call", "-s", currentBlock, "session.new_split", JSON.stringify(request)], createdReply)
+	if (policy) {
+		updateRotatingState(
+			"rex",
+			windowId,
+			policy,
+			[...queue.slice(1), ...buildRotatingChildren(policy, activeLeaf.direction, activeLeaf.ref, created.block_ids[0])],
+		)
+	}
+}
+
+async function rexWindowBlocks(pi: ExtensionAPI, currentBlock: string, windowId: string): Promise<string[]> {
+	const listed = Type.Object({ blocks: Type.Array(Type.Object({ block_id: Type.String(), window_id: Type.Optional(Type.String()) })) })
+	const { blocks } = await rexJson(pi, ["block", "ls", "-s", currentBlock, "--json"], listed)
+	return blocks.filter((block) => block.window_id === windowId).map((block) => block.block_id)
+}
+
 async function resolveITermApp(pi: ExtensionAPI): Promise<string | undefined> {
 	for (const candidate of ["iTerm2", "iTerm"]) {
 		if (await isMacAppAvailable(pi, candidate)) return candidate
@@ -1478,6 +1582,12 @@ async function openForkInTerminal(pi: ExtensionAPI, ctx: ExtensionCommandContext
 		return
 	}
 
+	if (activeBackend === "rex") {
+		const rexAttempt = await openInRex(pi, forkFile, config, ctx.cwd)
+		if (!rexAttempt.opened) throw new Error(rexAttempt.error || "Rex launch failed")
+		return
+	}
+
 	if (activeBackend === "iterm") {
 		const iTermAttempt = await openInITerm(pi, forkFile, config)
 		if (!iTermAttempt.opened) throw new Error(iTermAttempt.error || "iTerm failed to open")
@@ -1505,7 +1615,7 @@ async function openForkInTerminal(pi: ExtensionAPI, ctx: ExtensionCommandContext
 	}
 
 	if (config.launchMode === "split") {
-		throw new Error("Split launch requires an active cmux, tmux, or iTerm2 session")
+		throw new Error("Split launch requires an active cmux, tmux, Rex, or iTerm2 session")
 	}
 
 	if (process.platform === "darwin") {

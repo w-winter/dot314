@@ -11,6 +11,7 @@ type Context = {
 type Handler = (event: Event, ctx: Context) => Promise<void>;
 
 const ORIGINAL_ORCA_PANE_KEY = process.env.ORCA_PANE_KEY;
+const ORIGINAL_REX_BLOCK = process.env.REX_BLOCK;
 
 function createHarness(sessionName: string | undefined) {
 	const handlers = new Map<string, Handler>();
@@ -23,6 +24,9 @@ function createHarness(sessionName: string | undefined) {
 		getSessionName: () => sessionName,
 		exec: async (command: string, args: string[]) => {
 			execCalls.push({ command, args });
+			if (command === "rex" && args[1] === "inspect") {
+				return { code: 0, stdout: JSON.stringify({ block: { window_id: "window:tab" } }), stderr: "" };
+			}
 			if (args[1] === "list") {
 				return {
 					code: 0,
@@ -63,6 +67,27 @@ afterEach(() => {
 	} else {
 		process.env.ORCA_PANE_KEY = ORIGINAL_ORCA_PANE_KEY;
 	}
+	if (ORIGINAL_REX_BLOCK === undefined) {
+		delete process.env.REX_BLOCK;
+	} else {
+		process.env.REX_BLOCK = ORIGINAL_REX_BLOCK;
+	}
+});
+
+test("session start in Rex renames the tab that holds the Pi pane", async () => {
+	const extension = await loadExtension();
+	delete process.env.ORCA_PANE_KEY;
+	process.env.REX_BLOCK = "block:pi";
+	const harness = createHarness(" active session ");
+	extension(harness.pi);
+
+	await harness.handlers.get("session_start")?.({}, harness.ctx);
+
+	assert.deepEqual(harness.execCalls, [
+		{ command: "rex", args: ["block", "inspect", "block:pi", "--json"] },
+		{ command: "rex", args: ["window", "rename", "window:tab", "--", "active session"] },
+	]);
+	assert.deepEqual(harness.notifications, []);
 });
 
 test("session start renames the containing Orca tab after its tab id is reminted", async () => {

@@ -62,7 +62,7 @@ This is useful when `splitDirection` is a rotating policy (unsupported by iTerm2
 | `"left"` | Split to the left of the current pane |
 | `"up"` | Split above the current pane |
 
-#### Rotating layout policies (`cmux` and `tmux` only)
+#### Rotating layout policies (`cmux`, `tmux` and Rex only)
 
 `clockwise` and `counterclockwise` are stateful layout policies.  On the first `/branch` call the current pane is split in the policy's initial direction.  On each subsequent call the policy picks the next queued managed leaf and splits it in that leaf's assigned direction, building a balanced recursive tree rather than a linear stack.
 
@@ -96,14 +96,17 @@ Routing is automatic and tried in this order:
 2. Orca — detected via `ORCA_WORKTREE_ID` and either `ORCA_TERMINAL_HANDLE` or `ORCA_PANE_KEY`
 3. cmux — detected via `CMUX_SOCKET_PATH`
 4. tmux — detected via `TMUX`
-5. iTerm2 — detected via `TERM_PROGRAM=iTerm.app`
-6. Terminal.app — detected via `TERM_PROGRAM=Apple_Terminal`
-7. Ghostty — detected via `GHOSTTY_RESOURCES_DIR` or `TERM_PROGRAM` containing `ghostty`
-8. Warp — detected via `TERM_PROGRAM=WarpTerminal`
+5. Rex — detected via `REX_BLOCK`
+6. iTerm2 — detected via `TERM_PROGRAM=iTerm.app`
+7. Terminal.app — detected via `TERM_PROGRAM=Apple_Terminal`
+8. Ghostty — detected via `GHOSTTY_RESOURCES_DIR` or `TERM_PROGRAM` containing `ghostty`
+9. Warp — detected via `TERM_PROGRAM=WarpTerminal`
 
 If no backend is detected, macOS tries iTerm2 and Terminal.app before falling back to an Alacritty window; other platforms fall back to Alacritty. These fallbacks require `launchMode: "tab"`.
 
 The Orca backend opens the fork beside the terminal that ran `/branch` and uses Pi's current working directory. Orca supports `right` (horizontal) and `down` (vertical) splits and requires `launchMode: "split"`.
+
+The Rex backend splits the pane that ran `/branch`, or opens a new tab in the same Rex session, and uses Pi's current working directory. The new pane is a shell that runs the fork, so it stays open after the forked Pi quits. Rotating policies track the panes of each Rex tab.
 
 The Warp backend opens the fork in a new tab in Warp's active window and uses Pi's current working directory. It works with Warp Stable on macOS and Linux when Pi runs on the same machine as Warp, not in an SSH session. It requires `launchMode: "tab"`; for splits inside Warp, run Pi in tmux with `launchMode: "split"`. Each launch writes a temporary [Tab Config](https://docs.warp.dev/terminal/windows/tab-configs/) named `tmp_pi_branch_*.toml`, which the new tab deletes as it starts. If a launch never opens a tab, delete the leftover file from `~/.warp/tab_configs/` on macOS or `${XDG_DATA_HOME:-$HOME/.local/share}/warp-terminal/tab_configs/` on Linux.
 
@@ -114,6 +117,7 @@ The Warp backend opens the fork in a new tab in Warp's active window and uses Pi
 | Orca | — | `right` `down` | Defaults to `right` |
 | cmux | ✓ | `left` `right` `up` `down` | `clockwise` `counterclockwise` |
 | tmux | ✓ | `left` `right` `up` `down` | `clockwise` `counterclockwise` |
+| Rex | ✓ | `left` `right` `up` `down` | `clockwise` `counterclockwise` |
 | iTerm2 | ✓ | `right` `down` | — (use fallback list) |
 | Terminal.app | ✓ | — (error) | — (error) |
 | Ghostty | — (new window) | — (error) | — (error) |

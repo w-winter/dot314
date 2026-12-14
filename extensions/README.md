@@ -241,7 +241,7 @@
   - Shared core ([`_shared/files-touched-core.ts`](_shared/files-touched-core.ts)) also tracks bash-level file operations: `sed -i` (edit), `cp`/`rsync` (write destination), `tee`/`touch` (write), `patch` (edit), `curl -o`/`wget -O` (write), and shell output redirections to files (`>`, `>>`, `>|`, and file-descriptor forms such as `2>`, `2>>`, and `&>`)
 
 - ◐ [`branch-out/`](branch-out/) ([README](branch-out/README.md)) (upstream: [davidgasquez/dotfiles](https://github.com/davidgasquez/dotfiles/blob/main/agents/pi/extensions/branch-term.ts))
-  - `/branch [--model <query>] [message]` forks the current session into a new terminal split pane or tab; backend-aware routing across cmux, tmux, iTerm2, Terminal.app, Ghostty, Warp, and Orca; split direction is config-driven (`left/right/up/down`, or `clockwise`/`counterclockwise` layout policies for cmux/tmux) with comma-separated fallback lists for cross-backend configs; optional `--model` targets a different model in the child; optional `message` prefills the child editor with a 10-second auto-submit countdown
+  - `/branch [--model <query>] [message]` forks the current session into a new terminal split pane or tab; backend-aware routing across cmux, tmux, Rex, iTerm2, Terminal.app, Ghostty, Warp, and Orca; split direction is config-driven (`left/right/up/down`, or `clockwise`/`counterclockwise` layout policies for cmux, tmux, and Rex) with comma-separated fallback lists for cross-backend configs; optional `--model` targets a different model in the child; optional `message` prefills the child editor with a 10-second auto-submit countdown
 
 - ◐ [`btw/`](btw/) ([README](btw/README.md)) (upstream: [pasky/pi-amplike](https://github.com/pasky/pi-amplike/blob/main/extensions/btw.ts))
   - `/btw [--mode <name>] [--model <provider/id|partial>] <prompt>` runs a persisted child agent in the background while the current session continues working
@@ -351,7 +351,7 @@
   - cmux integration — pushes Pi agent state (model, thinking level, tokens, cost, tool activity) into the cmux sidebar; fire-and-forget, no-op when `CMUX_SOCKET_PATH` is unset
   - This version adds workspace auto-renaming: on `session_start` and `agent_end`, syncs the cmux workspace name to the Pi session name using `CMUX_WORKSPACE_ID` so concurrent cmux workspaces do not cross-rename (only when the workspace has exactly 1 pane and 1 surface)
 
-- ● [`orca-session-tab-title/`](orca-session-tab-title/) — renames the containing Orca tab to the active named Pi session on session start and `/name`, using the durable leaf identity from `ORCA_PANE_KEY` to target the correct tab across split panes and Orca restarts
+- ● [`session-tab-title/`](session-tab-title/) — renames the containing Orca or Rex tab to the active named Pi session on session start and `/name`, using the durable pane identity from `ORCA_PANE_KEY` or `REX_BLOCK` to target the correct tab across split panes and restarts
 
 - ● [`computer-use-toggle.ts`](computer-use-toggle.ts) — `/computer-use-toggle on|off` toggles [`pi-computer-use`](https://github.com/injaneity/pi-computer-use) and reloads Pi resources, removing its tool descriptions from system context when off
 
