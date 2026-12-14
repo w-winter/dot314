@@ -85,6 +85,30 @@ describe("Claude Code child environment", () => {
 		assert.equal(inherited.DISABLE_AUTO_COMPACT, "1");
 	});
 
+	for (const source of ["user", "project", "local"]) {
+		it(`prevents a loaded ${source} setting from restoring a scrubbed route`, () => {
+			const settings = (account, inheritAnthropicEnv) => buildClaudeQueryOptions({
+				cwd: tmpdir(), requestedModel: model, queryModel: model, account,
+				bridgeConfig: { provider: { settingSources: [source], inheritAnthropicEnv } },
+				systemPrompt: "Pi prompt", resumeSessionId: null,
+			}).queryOptions.settings;
+			const direct = settings(undefined, false);
+			const optedIn = settings(undefined, true);
+			const managed = settings({ configDir: "/offline/profile" }, true);
+			for (const key of ROUTING_KEYS) {
+				assert.equal(direct.env[key], "", key);
+				assert.equal(optedIn.env[key], undefined, key);
+				assert.equal(managed.env[key], "", key);
+			}
+			for (const key of ["CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN"]) {
+				assert.equal(managed.env[key], "", key);
+				assert.equal(direct.env[key], undefined, key);
+			}
+			assert.equal(managed.env.CLAUDE_CODE_DISABLE_FILE_MENTIONS, "1");
+			assert.equal(direct.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+		});
+	}
+
 	it("makes every imported turn too old for Claude Code to resume as interrupted", () => {
 		// Claude Code reads the value as a max age in ms; "0" or unset would let it
 		// resume the turn and inject its own continuation prompt.

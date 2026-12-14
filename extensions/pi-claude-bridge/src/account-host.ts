@@ -43,6 +43,7 @@ export async function probeClaudeAccountProfile(input: {
 			},
 			maxTurns: 1,
 			settings: bridgeSettings(),
+			settingSources: [],
 			// bypassPermissions makes tool containment the only gate, so the probe
 			// gets BOTH layers: the standard bridge isolation lists AND a deny-all
 			// PreToolUse hook — a /usage probe has no business executing anything.

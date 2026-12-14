@@ -86,6 +86,7 @@ it("disables background memory consolidation for the external account-host usage
 	const result = await probeClaudeAccountProfile({ profile: { profileId: "fixture", label: "Fixture", configDir: root }, cwd: root });
 	assertPiOwnsContext(options);
 	assert.equal(options.env.CLAUDE_CONFIG_DIR, root);
+	assert.deepEqual(options.settingSources, []);
 	assert.equal(options.env.CLAUDE_CODE_ENTRYPOINT, "pi-claude-bridge");
 	assert.equal(result.identity.email, "fixture@example.invalid");
 	assert.deepEqual(result.usage, { fixture: true });

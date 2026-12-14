@@ -60,12 +60,8 @@ export function connectorsEnabledFor(config?: Config): boolean {
 // It must be `["user"]` and nothing more. Connector state lives in
 // USER scope — the account's config dir (CLAUDE_CONFIG_DIR for managed router
 // profiles) — so user scope is sufficient for connectors to surface. Claude
-// Code settings files can also carry an `env` map and `apiKeyHelper`; including
-// "project"/"local" would let a repo's checked-in `.claude/settings.json`
-// reintroduce exactly the provider-override env the bridge scrubs from the
-// child (e.g. ANTHROPIC_BASE_URL → traffic redirection) on any bridge query
-// whose cwd is a hostile checkout. User scope is the account owner's own
-// machine config: whoever writes it already owns the child's env.
+// Code settings files can also specify commands such as apiKeyHelper, so a
+// connector query must not load a checkout's settings by default.
 //
 // An explicit `provider.settingSources` in bridge config still wins verbatim —
 // that config channel is user-scope/trust-gated (see loadConfig) — but adding

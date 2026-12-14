@@ -51666,30 +51666,40 @@ function safeRouterCall(label, call) {
     debug(`router callback ${label} threw:`, error51);
   }
 }
+var ANTHROPIC_ROUTING_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+var MANAGED_ROUTING_ENV = /* @__PURE__ */ new Set([
+  ...ANTHROPIC_ROUTING_ENV,
+  "ANTHROPIC_OAUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "ANTHROPIC_AWS_API_KEY",
+  "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+  "ANTHROPIC_BEDROCK_BASE_URL",
+  "ANTHROPIC_VERTEX_BASE_URL",
+  "ANTHROPIC_FOUNDRY_BASE_URL",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "CLAUDE_CODE_USE_GATEWAY",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_USE_MANTLE"
+]);
+function routingSettingsEnv(profile, inheritAnthropicEnv) {
+  if (!Boolean(profile) && inheritAnthropicEnv) return {};
+  const keys = Boolean(profile) ? MANAGED_ROUTING_ENV : ANTHROPIC_ROUTING_ENV;
+  return Object.fromEntries(Array.from(keys, (key) => [key, ""]));
+}
 function subscriberProfileEnv(profile, base = process.env) {
   const env = { ...base };
-  const directOverrides = /* @__PURE__ */ new Set([
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_OAUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_CUSTOM_HEADERS",
-    "ANTHROPIC_AWS_API_KEY",
-    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
-    "ANTHROPIC_BEDROCK_BASE_URL",
-    "ANTHROPIC_VERTEX_BASE_URL",
-    "ANTHROPIC_FOUNDRY_BASE_URL",
-    "AWS_BEARER_TOKEN_BEDROCK"
-  ]);
   for (const key of Object.keys(env)) {
-    if (directOverrides.has(key) || key.startsWith("CLAUDE_CODE_USE_")) delete env[key];
+    if (MANAGED_ROUTING_ENV.has(key) || key.startsWith("CLAUDE_CODE_USE_")) delete env[key];
   }
   if (profile.configDir) env.CLAUDE_CONFIG_DIR = profile.configDir;
   else delete env.CLAUDE_CONFIG_DIR;
   return env;
 }
-var ANTHROPIC_ROUTING_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 var CLAUDE_PARENT_SESSION_ENV = [
   "CLAUDECODE",
   "CLAUDE_CODE_ENTRYPOINT",
@@ -54128,6 +54138,7 @@ async function probeClaudeAccountProfile(input) {
       },
       maxTurns: 1,
       settings: bridgeSettings(),
+      settingSources: [],
       // bypassPermissions makes tool containment the only gate, so the probe
       // gets BOTH layers: the standard bridge isolation lists AND a deny-all
       // PreToolUse hook — a /usage probe has no business executing anything.
@@ -54667,6 +54678,7 @@ function buildClaudeQueryOptions(input) {
       break;
   }
   const settings = { ...bridgeSettings(), claudeMdExcludes };
+  if (settingSources.length > 0) Object.assign(settings.env, routingSettingsEnv(account, providerSettings.inheritAnthropicEnv));
   if (providerSettings.fastMode) settings.fastMode = true;
   const queryOptions = {
     cwd,

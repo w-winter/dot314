@@ -12,6 +12,8 @@ Notable changes to this fork, newest first. The fork has no version numbers yet,
 
 - Adapted nicobailon's fixes for automatic memory, file mentions and silent-turn reminders. Claude Code no longer adds those to Pi's prompts when the CLI supports the switches, even when user settings enable them.
 
+- Adapted nicobailon's gateway fix for both direct and managed accounts. Claude Code settings could restore a gateway URL or API credential after the bridge removed it from the environment. The bridge now enforces the same routing restrictions in SDK settings and isolates the account probe from filesystem settings.
+
 ## 2026-11-09
 
 ### Fixed

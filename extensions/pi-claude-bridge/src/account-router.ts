@@ -93,32 +93,36 @@ export function safeRouterCall(label: string, call: () => void): void {
 	}
 }
 
+const ANTHROPIC_ROUTING_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+const MANAGED_ROUTING_ENV = new Set([
+	...ANTHROPIC_ROUTING_ENV, "ANTHROPIC_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+	"ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+	"ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL",
+	"AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_BEDROCK",
+	"CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+	"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE",
+]);
+
+/** Flag settings outrank the env in loaded Claude Code settings. Empty values clear overrides. */
+export function routingSettingsEnv(profile: ClaudeAccountRoute | undefined, inheritAnthropicEnv: boolean | undefined): Record<string, string> {
+	if (!Boolean(profile) && inheritAnthropicEnv) return {};
+	const keys = Boolean(profile) ? MANAGED_ROUTING_ENV : ANTHROPIC_ROUTING_ENV;
+	return Object.fromEntries(Array.from(keys, key => [key, ""]));
+}
+
 export function subscriberProfileEnv(
 	profile: Pick<ClaudeAccountRoute, "configDir">,
 	base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...base };
-	// Managed profiles are subscription identities. Inherited API/provider
-	// credentials and endpoint overrides would silently bypass the profile and
-	// create separate billing or route its OAuth token through a gateway.
-	const directOverrides = new Set([
-		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
-		"ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_AWS_API_KEY",
-		"ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_BEDROCK_BASE_URL",
-		"ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK",
-	]);
 	for (const key of Object.keys(env)) {
-		if (directOverrides.has(key) || key.startsWith("CLAUDE_CODE_USE_")) delete env[key];
+		if (MANAGED_ROUTING_ENV.has(key) || key.startsWith("CLAUDE_CODE_USE_")) delete env[key];
 	}
 	if (profile.configDir) env.CLAUDE_CONFIG_DIR = profile.configDir;
 	else delete env.CLAUDE_CONFIG_DIR;
 	return env;
 }
 
-// An exported gateway URL or API credential silently routes every child away
-// from the Claude Code login, so an unmanaged child drops them unless
-// `provider.inheritAnthropicEnv` opts in.
-const ANTHROPIC_ROUTING_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 const CLAUDE_PARENT_SESSION_ENV = [
 	"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_CHILD_SESSION",
 	"CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",

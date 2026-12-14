@@ -4,7 +4,7 @@
 
 import { type CacheRetention, type Model } from "@earendil-works/pi-ai";
 import { createSdkMcpServer, type query, type EffortLevel, type Settings, type SettingSource } from "@anthropic-ai/claude-agent-sdk";
-import { accountSessionScope, claudeChildEnv, type ClaudeAccountRoute } from "./account-router.ts";
+import { accountSessionScope, claudeChildEnv, routingSettingsEnv, type ClaudeAccountRoute } from "./account-router.ts";
 import { spawnClaudeCodeWithDiagnostics } from "./claude-executable.ts";
 import { carriesPiDefaultBase, normalizeEffortLevel, resolveSystemPrompt, type Config } from "./config.ts";
 import { connectorQueryOptions, connectorWriteModeFor, connectorsEnabledFor, settingSourcesForQuery } from "./connectors.ts";
@@ -217,6 +217,7 @@ export function buildClaudeQueryOptions(input: BuildClaudeQueryOptionsInput): Bu
 		case "long": childEnv.ENABLE_PROMPT_CACHING_1H = "1"; break;
 	}
 	const settings: Settings = { ...bridgeSettings(), claudeMdExcludes };
+	if (settingSources.length > 0) Object.assign(settings.env, routingSettingsEnv(account, providerSettings.inheritAnthropicEnv));
 	if (providerSettings.fastMode) settings.fastMode = true;
 	const queryOptions: NonNullable<Parameters<typeof query>[0]["options"]> = {
 		cwd,
