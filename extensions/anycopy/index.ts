@@ -125,6 +125,7 @@ type anycopyConfig = {
 	layout?: {
 		treeFocusTreeRatio?: number;
 		previewFocusTreeRatio?: number;
+		initialFocus?: unknown;
 	};
 	treeFilterMode?: TreeFilterMode;
 	hiddenCustomTypes?: string[];
@@ -136,6 +137,7 @@ type anycopyRuntimeConfig = {
 	shortcut: string | null;
 	hintMode: HintMode;
 	layoutRatios: PaneLayoutRatios;
+	initialPaneFocus: PaneFocus;
 	treeFilterMode: TreeFilterMode;
 	hiddenCustomTypes: string[];
 	persistFoldState: boolean;
@@ -163,6 +165,7 @@ const DEFAULT_KEYS: anycopyKeyConfig = {
 };
 
 const DEFAULT_LAYOUT_RATIOS: PaneLayoutRatios = { tree: 0.85, preview: 0.15 };
+const DEFAULT_INITIAL_PANE_FOCUS: PaneFocus = "tree";
 const DEFAULT_TREE_FILTER_MODE: TreeFilterMode = "default";
 const DEFAULT_PERSIST_FOLD_STATE = true;
 const DEFAULT_SHORTCUT = null;
@@ -201,6 +204,7 @@ const loadConfig = (): anycopyRuntimeConfig => {
 			shortcut: DEFAULT_SHORTCUT,
 			hintMode: DEFAULT_HINT_MODE,
 			layoutRatios: { ...DEFAULT_LAYOUT_RATIOS },
+			initialPaneFocus: DEFAULT_INITIAL_PANE_FOCUS,
 			treeFilterMode: DEFAULT_TREE_FILTER_MODE,
 			hiddenCustomTypes: [],
 			persistFoldState: DEFAULT_PERSIST_FOLD_STATE,
@@ -231,8 +235,21 @@ const loadConfig = (): anycopyRuntimeConfig => {
 		preview: normalizeRatio(parsed.layout?.previewFocusTreeRatio, DEFAULT_LAYOUT_RATIOS.preview),
 	};
 
+	const initialPaneFocus = parsed.layout?.initialFocus ?? DEFAULT_INITIAL_PANE_FOCUS;
+	if (initialPaneFocus !== "tree" && initialPaneFocus !== "preview") {
+		throw new Error('layout.initialFocus must be "tree" or "preview"');
+	}
 	const hiddenCustomTypes = parseHiddenCustomTypes(parsed.hiddenCustomTypes);
-	return { keys, shortcut, hintMode, layoutRatios, treeFilterMode, hiddenCustomTypes, persistFoldState };
+	return {
+		keys,
+		shortcut,
+		hintMode,
+		layoutRatios,
+		initialPaneFocus,
+		treeFilterMode,
+		hiddenCustomTypes,
+		persistFoldState,
+	};
 };
 
 const pluralizeNode = (count: number): string => (count === 1 ? "node" : "nodes");
@@ -424,7 +441,6 @@ const buildClipboardText = (
 
 class anycopyOverlay implements Focusable {
 	private selectedNodeIds = new Set<string>();
-	private paneFocus: PaneFocus = "tree";
 	private rangeSelection: { anchorId: string; baselineIds: Set<string> } | null = null;
 	private showEntryTimestamps = false;
 	private flashMessage: string | null = null;
@@ -450,6 +466,7 @@ class anycopyOverlay implements Focusable {
 		private nodeById: Map<string, SessionTreeNode>,
 		private keys: anycopyKeyConfig,
 		private layoutRatios: PaneLayoutRatios,
+		private paneFocus: PaneFocus,
 		private helpRows: readonly KeyHelpRow[],
 		private keybindings: KeybindingsManager,
 		private hintMode: HintMode,
@@ -958,6 +975,7 @@ export default function anycopyExtension(pi: ExtensionAPI) {
 	const shortcut = config.shortcut;
 	const hintMode = config.hintMode;
 	const layoutRatios = config.layoutRatios;
+	const initialPaneFocus = config.initialPaneFocus;
 	const treeFilterMode = config.treeFilterMode;
 	const persistFoldState = config.persistFoldState;
 
@@ -1093,6 +1111,7 @@ export default function anycopyExtension(pi: ExtensionAPI) {
 				nodeById,
 				keys,
 				layoutRatios,
+				initialPaneFocus,
 				helpRows,
 				keybindings,
 				hintMode,

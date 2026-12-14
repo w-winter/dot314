@@ -71,6 +71,7 @@ Edit `~/.pi/agent/extensions/anycopy/config.json`:
 - `hints.mode`: `full` displays shortcut hints below the tree, while `compact` uses one status row for help and Enter guidance
 - `layout.treeFocusTreeRatio`: fraction of pane rows used by the tree in tree-focused mode; must be greater than `0` and less than `1`
 - `layout.previewFocusTreeRatio`: fraction of pane rows used by the tree in preview-focused mode; must be greater than `0` and less than `1`
+- `layout.initialFocus`: layout that anycopy opens in, either `tree` or `preview`; defaults to `tree`
 - `keys`: keybindings used inside the `/anycopy` overlay
 
 ```json
@@ -84,7 +85,8 @@ Edit `~/.pi/agent/extensions/anycopy/config.json`:
   },
   "layout": {
     "treeFocusTreeRatio": 0.85,
-    "previewFocusTreeRatio": 0.15
+    "previewFocusTreeRatio": 0.15,
+    "initialFocus": "tree"
   },
   "keys": {
     "toggleSelect": "shift+a",
