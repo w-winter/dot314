@@ -3,7 +3,7 @@
  * - runningColor: while Pi agent is running
  * - notRunningColor: when Pi agent is not running
  *
- * Uses agent_start/agent_end (same lifecycle as titlebar-spinner), not turn events
+ * Uses agent_start/agent_end, not turn events, so the color covers the whole run
  */
 import type {
 	AgentEndEvent,

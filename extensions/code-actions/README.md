@@ -29,7 +29,7 @@ Examples:
 
 - Copy: puts the snippet on your clipboard
 - Insert: inserts the snippet into the input editor
-- Run: executes the snippet in your shell (asks for confirmation)
+- Run: asks for confirmation before executing the snippet. On Windows, it uses PowerShell. On other platforms, it tries a just-bash sandbox first. If the sandbox reports a missing command, Pi asks again before running the snippet in Bash. If the sandbox fails to load or throws an exception, Pi runs the snippet in Bash without a second prompt.
 
 ## Notes
 

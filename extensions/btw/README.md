@@ -8,10 +8,11 @@ Requires Pi 0.86.0 or later.
 
 ## Installation
 
-Run the extension directly from a dot314 checkout:
+From the root of a dot314 checkout, install the dependencies (including `just-bash`), then load the extension:
 
 ```bash
-pi -e ./extensions/btw/index.ts
+npm install --omit=dev
+pi -e ./extensions/btw
 ```
 
 When the checkout is your Pi agent directory, Pi discovers `extensions/btw/index.ts` automatically.

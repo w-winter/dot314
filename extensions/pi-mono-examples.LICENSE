@@ -1,10 +1,7 @@
 The following single-file extensions in this directory are from or derived from
 pi-mono examples (https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent/examples/extensions):
 
-  - interactive-shell.ts
-  - preset.ts
-  - status-line.ts
-  - titlebar-spinner.ts
+  - inline-shell.ts (interactive-program handling, from interactive-shell.ts)
 
 MIT License
 

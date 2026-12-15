@@ -1,4 +1,7 @@
 # RepoPrompt MCP for Pi (`pi-repoprompt-mcp`)
+
+> **Maintenance mode.** New RepoPrompt releases aren't routinely tested. Compatibility fixes are welcome, and bug reports should include your Pi and RepoPrompt versions and whether you use RepoPrompt CE or Classic.
+
 > **Supported versions:** Pi 0.83.0 or newer; RepoPrompt CE 1.2.0 or newer with the required routing tools; RepoPrompt Classic 2.1.32.
 
 Classic support targets RepoPrompt Classic 2.1.32. Before forwarding tools that act on a workspace or tab, the extension verifies that Classic can report live windows, tabs, and the current connection binding. If that check fails, those tools remain blocked and `/rp status` reports the problem.
@@ -34,6 +37,8 @@ Add to `~/.pi/agent/settings.json` (or replace an existing unfiltered `git:githu
   ]
 }
 ```
+
+The [optional `rp` skill](https://github.com/w-winter/dot314/tree/main/extensions/repoprompt-mcp#optional-rp-skill) guides the agent through workspace selection and tool use. Install it separately for all projects or just one, then invoke it with `/skill:rp`.
 
 ## Features
 

@@ -33,7 +33,7 @@ The files-touched list covers supported tools run inside pi-codex-conversion Cod
 
    - `~/.pi/agent/extensions/handover/`
 
-2. Copy `extensions/_shared/files-touched-core.ts`, `extensions/_shared/files-touched-contract.ts`, and `extensions/_shared/files-touched-nested.ts` to `~/.pi/agent/extensions/_shared/`.
+2. From [`extensions/_shared/`](../_shared/), copy `files-touched-core.ts`, `files-touched-contract.ts`, `files-touched-nested.ts`, and `grounded-compaction-record.ts` to `~/.pi/agent/extensions/_shared/`.
 
 3. Run `/reload` in Pi (or restart Pi)
 

@@ -2,6 +2,8 @@
 
 Switches a Pi session to a configured larger-context model when the active model reaches its context-usage threshold.
 
+> **Provider changes:** If you choose a model from another provider, Pi sends that provider the session history on the next request. Automatic switching is off by default.
+
 > **Bespoke companion extension.** This is one of the more 'artisanal' extensions in this repository, similar to [`subagent-bridge`](../subagent-bridge/). It's designed to work alongside [`model-aware-compaction`](../model-aware-compaction/), which supplies the per-model compaction thresholds.
 
 ## Why

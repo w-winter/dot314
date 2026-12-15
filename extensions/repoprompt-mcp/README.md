@@ -1,4 +1,7 @@
 # RepoPrompt MCP integration for Pi
+
+> **Maintenance mode.** New RepoPrompt releases aren't routinely tested. Compatibility fixes are welcome, and bug reports should include your Pi and RepoPrompt versions and whether you use RepoPrompt CE or Classic.
+
 > **Supported versions:** Pi 0.83.0 or newer; RepoPrompt CE 1.2.0 or newer with the required routing tools; RepoPrompt Classic 2.1.32.
 
 Classic support targets RepoPrompt Classic 2.1.32. Before forwarding tools that act on a workspace or tab, the extension verifies that Classic can report live windows, tabs, and the current connection binding. If that check fails, those tools remain blocked and `/rp status` reports the problem.
@@ -139,6 +142,20 @@ To load only this extension instead of every extension in dot314, use this packa
   ]
 }
 ```
+
+### Optional `rp` skill
+
+The `rp` skill guides the agent through choosing a RepoPrompt window and tab, checking workspace roots, and using the `rp` tool. Save [SKILL.md](skills/rp/SKILL.md) as `~/.pi/agent/skills/rp/SKILL.md` for all projects or `.pi/skills/rp/SKILL.md` in one project.
+
+To symlink the skill instead, run these commands from the root of a dot314 checkout. For one project, replace `$HOME/.pi/agent/skills` with the absolute path to the project's `.pi/skills` directory.
+
+```bash
+skills="$HOME/.pi/agent/skills"
+mkdir -p "$skills"
+ln -s "$PWD/extensions/repoprompt-mcp/skills/rp" "$skills/"
+```
+
+Run `/reload` in Pi. Invoke the skill explicitly with a request such as `/skill:rp List the roots of the current workspace`.
 
 ## Development
 

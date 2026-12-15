@@ -14,14 +14,9 @@ text. This file provides a consolidated overview.
 - **License:** MIT
 - **Copyright:** © 2025 Mario Zechner
 - **Used in:**
-  - `extensions/diff.ts` (○ unmodified)
   - `extensions/files-touched.ts` (◐ modified)
-  - `extensions/plan-mode.ts` (◐ modified)
   - `extensions/tools/` (◐ modified)
-  - `extensions/sandbox/` (◐ modified)
-  - `extensions/interactive-shell.ts` (○ unmodified)
-  - `extensions/preset.ts` (○ unmodified)
-  - `extensions/titlebar-spinner.ts` (○ unmodified)
+  - `extensions/inline-shell.ts` (◐ interactive-program handling adapted from the interactive-shell example)
 
 ### HazAT/pi-config
 - **URL:** https://github.com/HazAT/pi-config
@@ -51,14 +46,7 @@ text. This file provides a consolidated overview.
 - **Copyright:** © 2026 Thomas Mustier
 - **Used in:**
   - `extensions/editor-enhancements/` (◐ raw-paste component)
-  - `extensions/code-actions/` (○ unmodified, with sandbox additions)
-
-### can1357/oh-my-pi
-- **URL:** https://github.com/can1357/oh-my-pi
-- **License:** MIT
-- **Copyright:** © 2025 Mario Zechner; © 2025-2026 Can Bölük; © 2026 Stencil Labs, Inc.
-- **Used in:**
-  - `extensions/image-url-broker/` (◐ independent Pi extension informed by the blob broker's image-handling design)
+  - `extensions/code-actions/` (◐ modified to run snippets in a just-bash sandbox)
 
 ### vanillagreencom/kendex
 - **URL:** https://github.com/vanillagreencom/kendex/tree/main/pi-extensions/pi-claude-bridge
@@ -76,7 +64,7 @@ text. This file provides a consolidated overview.
 
 ### saadjs/pi
 - **URL:** https://github.com/saadjs/pi
-- **License:** MIT (declared in `extensions/stash/package.json`)
+- **License:** MIT (see `extensions/stash/LICENSE`)
 - **Copyright:** © 2026 Saad Bash
 - **Used in:**
   - `extensions/stash/` (◐ reimplemented as a session-local manual stash, restore, and swap shortcut)
@@ -126,11 +114,9 @@ text. This file provides a consolidated overview.
 - **License:** Apache License 2.0
 - **Copyright:** Armin Ronacher
 - **Used in:**
-  - `extensions/todos.ts` (○ unmodified copy)
   - `extensions/handover/` (◐ borrows from handoff prompt concept)
-  - `extensions/extension-stats.ts` (◐ borrows from `session-breakdown.ts`)
-- **Changes:** `todos.ts` is an unmodified copy. `handover/` is a new
-  implementation that borrows conceptual approach from the handoff prompt.
+- **Changes:** `handover/` is a new implementation that borrows conceptual
+  approach from the handoff prompt.
 
 ---
 
@@ -155,4 +141,4 @@ request addition of an open-source license.
 
 ---
 
-Legend: ● = original, ◐ = modified fork, ○ = unmodified copy
+Legend: ● = original, ◐ = modified fork

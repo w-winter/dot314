@@ -70,20 +70,13 @@ The coordinator and checkpoint extension may load in either order because the co
 
 ## Installation
 
-Enable the coordinator from the dot314 git bundle:
+Install [pi-codex-provider](https://www.npmjs.com/package/@howaboua/pi-codex-provider) and [Grounded Compaction](../grounded-compaction/). The coordinator isn't in the dot314 [Git package](../../package.json), so load it from a local checkout of this repository. For one session, run this from the repository root:
 
-```json
-{
-  "packages": [
-    {
-      "source": "git:github.com/w-winter/dot314",
-      "extensions": [
-        "extensions/codex-compaction-coordinator/index.ts"
-      ]
-    }
-  ]
-}
+```bash
+pi -e ./extensions/codex-compaction-coordinator/index.ts
 ```
+
+For regular use, add the absolute path to `extensions/codex-compaction-coordinator/index.ts` to the top-level `extensions` array in `~/.pi/agent/settings.json`.
 
 ## Tests
 

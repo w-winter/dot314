@@ -1,5 +1,6 @@
 /**
- * Inline Shell Extension - expands inline shell commands in user prompts.
+ * Inline Shell Extension - expands inline shell commands in user prompts and runs
+ * `!` commands through your own shell.
  *
  * Start pi with this extension:
  *   pi -e ./extensions/inline-shell.ts
@@ -22,15 +23,23 @@
  * The spawned shell always gets PI_INLINE_SHELL=1 so your shell config can skip
  * noisy prompt/plugin setup while still loading aliases/functions.
  *
- * Note: Regular !command syntax (whole-line bash) is preserved and works as before.
+ * Whole-line `!command` and `!!command` input runs through the same shell. Known
+ * interactive programs (`!vim file`, `!git rebase -i HEAD~3`, `!htop`) pause Pi's
+ * interface and get the terminal until they exit; `!i <command>` does the same for
+ * any other command. INTERACTIVE_COMMANDS and INTERACTIVE_EXCLUDE (comma-separated)
+ * add to or remove from the built-in list. Only `!` commands you type are affected,
+ * not the agent's bash tool.
+ *
+ * The interactive-program handling is adapted from pi-mono's interactive-shell example
+ * (MIT; see pi-mono-examples.LICENSE).
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, UserBashEventResult } from "@earendil-works/pi-coding-agent";
 
 type ShellType = "zsh" | "bash";
 type ShellMode = "shared-zsh-config" | "interactive-zsh" | "interactive-bash" | "bash-fallback";
@@ -50,6 +59,30 @@ const COMMON_BASH_PATHS = [
 	"/usr/local/bin/bash",
 	"/opt/homebrew/bin/bash",
 ];
+const FORCE_INTERACTIVE_PREFIX = /^i[ \t]+/;
+const CLEAR_SCREEN = "\x1b[2J\x1b[H";
+
+// Programs that take over the terminal: editors, pagers, interactive git, TUIs, remote shells.
+const DEFAULT_INTERACTIVE_COMMANDS = [
+	"vim", "nvim", "vi", "nano", "emacs", "pico", "micro", "helix", "hx", "kak",
+	"less", "more", "most",
+	"git commit", "git rebase", "git merge", "git cherry-pick", "git revert",
+	"git add -p", "git add --patch", "git add -i", "git add --interactive",
+	"git stash -p", "git stash --patch", "git reset -p", "git reset --patch",
+	"git checkout -p", "git checkout --patch", "git difftool", "git mergetool",
+	"htop", "top", "btop", "glances",
+	"ranger", "nnn", "lf", "mc", "vifm",
+	"tig", "lazygit", "gitui",
+	"fzf", "sk",
+	"ssh", "telnet", "mosh",
+	"psql", "mysql", "sqlite3", "mongosh", "redis-cli",
+	"kubectl edit", "kubectl exec -it", "docker exec -it", "docker run -it",
+	"tmux", "screen", "ncdu",
+];
+
+type UserBashRequest =
+	| { kind: "interactive"; command: string }
+	| { kind: "captured" };
 
 function getAgentDir(): string {
 	const envDir = process.env.PI_CODING_AGENT_DIR;
@@ -173,6 +206,66 @@ function buildShellScript(
 
 	scriptLines.push("exit $__pi_inline_status");
 	return scriptLines.join("\n");
+}
+
+function commaList(value: string | undefined): string[] {
+	return value?.split(",").map((item) => item.trim()).filter(Boolean) ?? [];
+}
+
+function isInteractiveCommand(command: string): boolean {
+	const excluded = new Set(commaList(process.env.INTERACTIVE_EXCLUDE).map((item) => item.toLowerCase()));
+	const programs = [...DEFAULT_INTERACTIVE_COMMANDS, ...commaList(process.env.INTERACTIVE_COMMANDS)]
+		.map((program) => program.toLowerCase())
+		.filter((program) => !excluded.has(program));
+	const trimmed = command.trim().toLowerCase();
+	const pipeIndex = trimmed.lastIndexOf("|");
+	const afterPipe = pipeIndex === -1 ? null : trimmed.slice(pipeIndex + 1).trim();
+	const startsWith = (text: string, program: string) =>
+		text === program || text.startsWith(`${program} `) || text.startsWith(`${program}\t`);
+	// Matches the program at the start of the command or after its last pipe, as in `git log | less`.
+	return programs.some((program) => startsWith(trimmed, program) || (afterPipe !== null && startsWith(afterPipe, program)));
+}
+
+function classifyUserBash(command: string): UserBashRequest {
+	const forced = FORCE_INTERACTIVE_PREFIX.exec(command);
+	if (forced) {
+		return { kind: "interactive", command: command.slice(forced[0].length).trim() };
+	}
+	const effectiveCommand = unwrapBraceWrappedCommand(command) ?? command;
+	return isInteractiveCommand(effectiveCommand)
+		? { kind: "interactive", command: effectiveCommand }
+		: { kind: "captured" };
+}
+
+/** Stops Pi's TUI, gives the terminal to the command, and restarts the TUI when the command exits. */
+async function runInteractive(
+	command: string,
+	shell: ResolvedShell,
+	cwd: string,
+	ctx: ExtensionContext,
+): Promise<UserBashEventResult> {
+	if (!ctx.hasUI) {
+		return { result: { output: "(interactive commands require the TUI)", exitCode: 1, cancelled: false, truncated: false } };
+	}
+
+	const exitCode = await ctx.ui.custom<number | null>((tui, _theme, _keybindings, done) => {
+		tui.stop();
+		process.stdout.write(CLEAR_SCREEN);
+		const child = spawnSync(shell.path, buildShellArgs(buildShellScript(command, shell), shell), {
+			cwd,
+			env: { ...process.env, PI_INLINE_SHELL: "1" },
+			stdio: "inherit",
+		});
+		tui.start();
+		tui.requestRender(true);
+		done(child.status);
+		return { render: () => [], invalidate: () => {} };
+	});
+
+	const output = exitCode === 0
+		? "(interactive command completed successfully)"
+		: `(interactive command exited with code ${exitCode})`;
+	return { result: { output, exitCode: exitCode ?? 1, cancelled: false, truncated: false } };
 }
 
 function buildShellArgs(script: string, shell: ResolvedShell): string[] {
@@ -344,8 +437,12 @@ function describeShell(shell: ResolvedShell): string {
 }
 
 export default function (pi: ExtensionAPI) {
-	pi.on("user_bash", async (event) => {
+	pi.on("user_bash", async (event, ctx) => {
 		const shell = resolveExecutionShell();
+		const request = classifyUserBash(event.command);
+		if (request.kind === "interactive") {
+			return runInteractive(request.command, shell, event.cwd, ctx);
+		}
 		return {
 			operations: createShellBackedBashOperations(shell, event.command),
 		};

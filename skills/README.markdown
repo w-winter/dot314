@@ -7,10 +7,6 @@
   - The same workflow as `gemini-orca`, in an `agy` tab of the current Rex session. Rex reports when each Gemini turn ends, so the skill waits on that instead of reading the screen. Invoke with `/skill:gemini-rex`.
   - **Requires:** Rex, the `rex-pane-message` skill's helpers in `~/.agents/skills/rex-pane-message/`, an authenticated Antigravity CLI (`agy`), `jq`, and `AGY_CLI_AUTO_COMPACT_OVERRIDE` set to the desired compaction threshold in Gemini tokens.
 
-- ● [`rp/`](rp/)
-  - Guidance for agents that work in [RepoPrompt](https://repoprompt.com/docs) through the `rp` tool. Once the skill is loaded, the agent uses `rp` instead of shell or built-in file tools to read, search and edit repository files. It covers binding to the right RepoPrompt window and tab, checking that the target repository is one of the workspace's root folders before touching it, keeping unrelated repositories in separate workspaces, picking the RepoPrompt tool for each task, running independent read-only calls in parallel, and using RepoPrompt's Agent Mode, Context Builder and Oracle.
-  - **Requires:** the RepoPrompt macOS app and the [`repoprompt-mcp`](../extensions/repoprompt-mcp/) extension, which provides the `rp` tool
-
 - ● [`prose-review/`](prose-review/)
   - Post-hoc review of docs, comments, and prompts (user-facing or agent-facing) for the curse-of-knowledge failure mode: models write as if the reader shares their context window, leaking local jargon, plan/changelog language, and orphaned deixis, while omitting definitions and grounding a cold reader needs. Names the intended reader per file, then fixes leakage and omission directly.
 

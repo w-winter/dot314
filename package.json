@@ -1,13 +1,12 @@
 {
   "name": "dot314",
-  "version": "0.5.15",
+  "version": "0.5.16",
   "private": true,
-  "description": "Collection of original and modded Pi extensions, several of which facilitate Pi's integration with RepoPrompt.",
+  "description": "Pi coding agent extensions for context management, multi-model sessions, multi-agent workflows, TUI ergonomics, and guardrails.",
   "keywords": [
     "pi-package",
     "pi",
-    "pi-coding-agent",
-    "repoprompt"
+    "pi-coding-agent"
   ],
   "license": "MIT",
   "repository": {
@@ -34,7 +33,6 @@
       "./extensions/fork-from-first.ts",
       "./extensions/grounded-compaction/index.ts",
       "./extensions/handover/index.ts",
-      "./extensions/image-url-broker/index.ts",
       "./extensions/protect-paths/index.ts",
       "./extensions/md.ts",
       "./extensions/assistant-provenance/index.ts",
@@ -46,15 +44,13 @@
       "./extensions/pi-queue-steer/index.ts",
       "./extensions/repoprompt-mcp/src/index.ts",
       "./extensions/reverse-thinking.ts",
-      "./extensions/sandbox/index.ts",
       "./extensions/session-ask/index.ts",
       "./extensions/session-switch/index.ts",
       "./extensions/screenshots-picker/index.ts",
       "./extensions/skill-templates/index.ts",
       "./extensions/stash/index.ts",
       "./extensions/tool-horizon/index.ts",
-      "./extensions/tools/index.ts",
-      "./extensions/usage-bar.ts"
+      "./extensions/tools/index.ts"
     ],
     "skills": [],
     "prompts": [],
@@ -63,18 +59,13 @@
     ]
   },
   "dependencies": {
-    "@anthropic-ai/sandbox-runtime": "^0.0.26",
     "@mariozechner/clipboard": "*",
     "@modelcontextprotocol/sdk": "^1.12.1",
-    "@mozilla/readability": "^0.5.0",
     "diff": "^7.0.0",
     "glob": "^13.0.6",
     "ignore": "^7.0.5",
-    "jsdom": "^26.0.0",
     "just-bash": "^2.10.0",
-    "nunjucks": "^3.2.4",
-    "turndown": "^7.2.0",
-    "turndown-plugin-gfm": "^1.0.2"
+    "nunjucks": "^3.2.4"
   },
   "overrides": {
     "undici": "8.12.2"
@@ -85,9 +76,9 @@
     "typescript": "^5.8.3"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": ">=0.86.0",
+    "@earendil-works/pi-ai": ">=1.1.0",
     "@earendil-works/pi-agent-core": "*",
-    "@earendil-works/pi-coding-agent": ">=1.2.0",
+    "@earendil-works/pi-coding-agent": ">=1.5.0",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
