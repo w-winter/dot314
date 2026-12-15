@@ -74,7 +74,7 @@ afterEach(() => {
 	}
 });
 
-test("session start in Rex renames the tab that holds the Pi pane", async () => {
+test("session start in Rex titles the Pi pane and the tab that holds it", async () => {
 	const extension = await loadExtension();
 	delete process.env.ORCA_PANE_KEY;
 	process.env.REX_BLOCK = "block:pi";
@@ -84,27 +84,34 @@ test("session start in Rex renames the tab that holds the Pi pane", async () => 
 	await harness.handlers.get("session_start")?.({}, harness.ctx);
 
 	assert.deepEqual(harness.execCalls, [
+		{ command: "rex", args: ["block", "rename", "block:pi", "--", "active session"] },
 		{ command: "rex", args: ["block", "inspect", "block:pi", "--json"] },
 		{ command: "rex", args: ["window", "rename", "window:tab", "--", "active session"] },
 	]);
 	assert.deepEqual(harness.notifications, []);
 });
 
-test("session start renames the containing Orca tab after its tab id is reminted", async () => {
+test("session start titles the Orca pane and its tab after the tab id is reminted", async () => {
 	const extension = await loadExtension();
 	const harness = createHarness(" active session ");
 	extension(harness.pi);
 
 	await harness.handlers.get("session_start")?.({}, harness.ctx);
 
-	assert.deepEqual(harness.execCalls.at(-1), {
-		command: "orca",
-		args: ["terminal", "rename", "--terminal", "target-handle", "--title", "active session", "--json"],
-	});
+	assert.deepEqual(harness.execCalls.slice(-2), [
+		{
+			command: "orca",
+			args: ["terminal", "set-pane-title", "--terminal", "target-handle", "--title", "active session", "--json"],
+		},
+		{
+			command: "orca",
+			args: ["terminal", "rename", "--terminal", "target-handle", "--title", "active session", "--json"],
+		},
+	]);
 	assert.deepEqual(harness.notifications, []);
 });
 
-test("session name changes rename the tab only when the new name is non-empty", async () => {
+test("a session without a name restores the pane's automatic title and leaves the tab alone", async () => {
 	const extension = await loadExtension();
 	const harness = createHarness("initial");
 	extension(harness.pi);
@@ -115,6 +122,10 @@ test("session name changes rename the tab only when the new name is non-empty", 
 	const callsAfterRename = harness.execCalls.length;
 	await handler({ name: "  " }, harness.ctx);
 
-	assert.equal(harness.execCalls.length, callsAfterRename);
-	assert.equal(harness.execCalls.at(-1)?.args.includes("renamed"), true);
+	const callsForUnnamed = harness.execCalls.slice(callsAfterRename);
+	assert.deepEqual(callsForUnnamed.at(-1), {
+		command: "orca",
+		args: ["terminal", "set-pane-title", "--terminal", "target-handle", "--title", "", "--json"],
+	});
+	assert.equal(callsForUnnamed.some((call) => call.args[1] === "rename"), false);
 });

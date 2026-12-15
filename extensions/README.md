@@ -351,7 +351,7 @@
   - cmux integration — pushes Pi agent state (model, thinking level, tokens, cost, tool activity) into the cmux sidebar; fire-and-forget, no-op when `CMUX_SOCKET_PATH` is unset
   - This version adds workspace auto-renaming: on `session_start` and `agent_end`, syncs the cmux workspace name to the Pi session name using `CMUX_WORKSPACE_ID` so concurrent cmux workspaces do not cross-rename (only when the workspace has exactly 1 pane and 1 surface)
 
-- ● [`session-tab-title/`](session-tab-title/) — renames the containing Orca or Rex tab to the active named Pi session on session start and `/name`, using the durable pane identity from `ORCA_PANE_KEY` or `REX_BLOCK` to target the correct tab across split panes and restarts
+- ● [`session-title-sync/`](session-title-sync/) — on session start and `/name`, sets the title of the pane running Pi, and of its Orca or Rex tab, to the active session's name. A session without a name restores the pane's automatic title and leaves the tab's title as it was. It finds its pane from `ORCA_PANE_KEY` or `REX_BLOCK`, so it titles the right pane in a split tab and after the app restarts
 
 - ● [`pane-continue/`](pane-continue/) — makes `pi -c` in an Orca or Rex pane resume the Pi session that pane last ran, even when several panes share a working directory; requires the [`pi` shell wrapper](../shell/pi.zsh)
 

@@ -155,7 +155,7 @@ These extensions are tracked in the repository but not exported by the Pi packag
 | ● | `repoprompt-cli/` |
 | ● | `roam/` |
 | ● | `rp-native-tools-lock/` |
-| ● | `session-tab-title/` |
+| ● | `session-title-sync/` |
 | ● | `subagent-bridge/` |
 | ○ | `titlebar-spinner.ts` |
 | ○ | `todos.ts` |
