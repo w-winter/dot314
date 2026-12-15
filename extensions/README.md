@@ -67,6 +67,7 @@ This page lists every extension in this repository, plus extensions maintained i
 | Extension | Install | Description |
 |---|---|---|
 | [◐](https://github.com/HazAT/pi-config/blob/3fb048aa6c8bd1615ed644b3ffc56025f813f96c/extensions/cmux/index.ts "Upstream: HazAT/pi-config") [cmux](cmux/) | manual | Shows agent state in the cmux sidebar and keeps the workspace name in sync with the session name. Branch Out's cmux support works without it. |
+| ● [interview-link](interview-link.ts) | manual | Shows a localhost link in the Pi transcript when [pi-interview](https://www.npmjs.com/package/pi-interview) opens a form. Tap the link in Rex on iOS to answer on your phone. |
 | ● [iterm-tab-color](iterm-tab-color.ts) | manual | Colors the iTerm2 tab by whether the agent is running. |
 | ● [pane-continue](pane-continue/) | manual | `pi -c` in an Orca or Rex pane resumes the session that pane last ran, even when panes share a directory. Requires the [`pi` shell wrapper](../shell/pi.zsh). |
 | ● [session-title-sync](session-title-sync/) | manual | Sets the titles of the Pi pane and its tab in Orca or Rex to the session name, at startup and whenever the session is renamed. |
