@@ -1,9 +1,14 @@
 ---
+disable-model-invocation: true
 name: rp
-description: Always read this skill when the user mentions "rp" or "repoprompt", or before accessing a repository outside the current RepoPrompt workspace. Covers workspace discovery, binding, root verification, and workspace hygiene.
+description: Use for explicit RepoPrompt tool operations. Covers workspace discovery, binding, root verification, and workspace hygiene. Context-backed Pi workflows use RP only for coordinator-led context collection and export; ordinary repository work does not require this skill.
 ---
 
 # RP
+
+## Applicability
+
+These instructions govern explicit RepoPrompt operations. In the context-backed Pi workflows, the coordinator calls RP directly for binding, context collection, and export under `../context/SKILL.md`; all other work uses native tools, and children receive saved context bundles. That protocol takes precedence over the general RP tool guidance below. Do not load this skill merely because a repository needs exploration or because a task mentions RepoPrompt as context. The RP-first instructions below apply within an explicitly selected RP workflow, not to unrelated repository work.
 
 ## Use RepoPrompt (`rp`) for Within-Repository Discovery
 
