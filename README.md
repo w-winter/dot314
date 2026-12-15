@@ -215,7 +215,6 @@ The Pi package does not export skills.  See [skills/README.markdown](skills/READ
 | ● | [`gemini-rex/`](skills/gemini-rex/) | Consult Gemini or delegate coding through Rex and the Antigravity CLI (`agy`) |
 | ● | `prose-review/` | |
 | ● | `rp/` |  |
-| ● | `rp-deep-build/` | Requires [pi-codex-goal](https://github.com/fitchmultz/pi-codex-goal) |
 | ● | `session-retrieval/` | |
 
 ## Scripts
