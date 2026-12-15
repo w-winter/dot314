@@ -1,6 +1,7 @@
 ---
 name: gemini-orca
 description: Run Gemini in an interactive Antigravity CLI (`agy`) session in its own Orca tab, to consult it on plans, reviews and investigations or to have it write code, with long input delivered as files and results collected from files. Use when the user or another prompt/skill instructs usage of a Gemini model.
+disable-model-invocation: true
 ---
 
 # Run Gemini in an Orca `agy` tab
