@@ -343,9 +343,8 @@ function toolRepairHistory(sanitizedIds: ReadonlyMap<string, string>) {
 	}
 	for (const entry of entries) {
 		if (entry.type !== "custom" || entry.customType !== INTEGRITY_CUSTOM_TYPE) continue;
-		const prior = repairEntry.safeParse(entry.data);
-		if (!prior.success) continue;
-		for (const id of prior.data.sampledToolCallIds) reported[prior.data.label].add(id);
+		if (!repairEntry.validate(entry.data)) continue;
+		for (const id of entry.data.sampledToolCallIds) reported[entry.data.label].add(id);
 	}
 	return { elsewhere, reported };
 }

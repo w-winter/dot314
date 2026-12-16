@@ -462,9 +462,8 @@ export function planNativePrefix(
 		const allCalls: NativeToolCall[] = [];
 		const ownResults = (record: TranscriptRecord | undefined): string[] | undefined => {
 			const content = Boolean(record) && record.type === "user" ? recordMessage(record).content : undefined;
-			const parsed = toolResultsSchema.safeParse(content);
-			if (!parsed.success || parsed.data.length === 0) return undefined;
-			const ids = parsed.data.map(block => block.tool_use_id);
+			if (!toolResultsSchema.validate(content) || content.length === 0) return undefined;
+			const ids = content.map(block => block.tool_use_id);
 			return ids.every(id => own.has(id) && !answeredOwn.has(id)) ? ids : undefined;
 		};
 		const sameMessage = (record: TranscriptRecord | undefined): boolean => Boolean(record) && record.type === "assistant" && recordMessage(record).id === messageId;
@@ -528,11 +527,10 @@ export function planNativePrefix(
 			// result for its call and the call's first.
 			const answers = (record: TranscriptRecord): boolean => {
 				const content = record.type === "user" ? recordMessage(record).content : undefined;
-				const parsed = toolResultsSchema.safeParse(content);
-				if (!parsed.success || parsed.data.length === 0) return false;
+				if (!toolResultsSchema.validate(content) || content.length === 0) return false;
 				// Results from the SDK retain toolUseResult; Pi imports contain only the message.
 				const metadata = Object.hasOwn(record, "toolUseResult") ? "sdk" : "literal";
-				for (const block of parsed.data) {
+				for (const block of content) {
 					const id = block.tool_use_id;
 					if (own.has(id)) {
 						if (answeredOwn.has(id)) return false;

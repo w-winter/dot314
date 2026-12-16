@@ -79,7 +79,7 @@ Each child-executed connector call (never a child-internal built-in) appends a s
 
 `requestLaneFor` gives one-shots their own fork lanes. Only a callback to an existing auxiliary query can reuse such a lane; historical tool IDs from the main conversation cannot claim it. Fork ownership determines ephemeral cleanup. When a reply to tool results fails, Pi's retry consumes `QueryContext.failedCallback`, a nonpersisted authorization created only for a retryable emitted error. `FreshQuery.syncMessages` adds the transport-only continuation prompt while cursors and digests describe Pi's messages. Account retry retains the continuation reason; cancellation, history replacement, and a new prompt clear the authorization. `tests/unit-transient-retry.mjs` exercises these paths through the provider and Pi's agent loop.
 
-- Pi loads `src/index.ts` directly and supplies `@earendil-works/pi-ai` and `@earendil-works/pi-coding-agent` at runtime, so they are optional peers and only installed as dev dependencies for typechecking and tests. `zod` is pinned to 4.4.3, the version dot314's bundle shipped when this repository dropped its own.
+- Pi loads the committed `bundle/index.js` and supplies `@earendil-works/pi-ai` and `@earendil-works/pi-coding-agent` at runtime. After changing a bundled dependency such as Zod, run `npm ci` and `npm run test:ci` in `extensions/pi-claude-bridge` and commit the rebuilt bundle with the lockfile.
 - Pi's TypeScript loader does not keep a reassigned `export let` in sync for importers, and on `/new`, fork, or resume it reuses the loaded modules while passing the extension a new API object. Shared module state is therefore read through functions such as `getExtensionApi()`. `npm run check:exports` rejects `export let` and `export var` in `src/`, and `tests/int-session-new.mjs` checks that the provider survives `/new`. Unit tests run under tsx, which keeps real ESM bindings and cannot catch this.
 - Startup preflight (`src/claude-executable.ts::preflightClaudeExecutable`) preserves `code`, `errno`, `syscall`, `path`, `cwd` and the detected executable file type on the error it hands the SDK.
 - Relative imports in `src/` name the `.ts` file (`./config.ts`, not `./config.js`). Pi's TypeScript loader tries a `.js` specifier several ways and fails each try before it finds the `.ts` file. Across the bridge's imports that cost about 0.4 s per load on Pi 0.99.2, paid on every start, every `/reload` and every subagent child. `npm run check:imports` rejects a relative `.js` specifier in `src/`, and `tsconfig.json` sets `allowImportingTsExtensions` for it.
@@ -114,20 +114,20 @@ Run `node tests/cache-updates-probe.mjs` from the bridge directory to check inst
 
 The integration suites (`tests/int-*.sh`, `tests/int-*.mjs`) need the `pi` CLI and a logged-in Claude Code; `tests/int-session-resume.mjs` also needs `CLAUDE_BRIDGE_TESTING_ALT_MODEL` and `CLAUDE_BRIDGE_TESTING_ALT_PROVIDER` from `.env.test`, which `npm test` sources when present. They read bridge settings from the agent directory they run under (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`). The shell suites bound each run with `run_with_timeout` from `tests/lib/bash-setup.sh` because macOS has no `timeout`. `test:usage` spends real subscription usage. A test that spawns a child pins `HOME`, `PI_CODING_AGENT_DIR` and `CLAUDE_CONFIG_DIR` explicitly, because a spawned child inherits the process's start environment rather than a harness override.
 
-## Syncing with dot314
+## Syncing a standalone bridge repository with dot314
 
-This repository is `git subtree split --prefix=extensions/pi-claude-bridge` of [w-winter/dot314](https://github.com/w-winter/dot314) plus local commits. Splitting dot314 again produces the same commit ids, so its bridge changes merge normally. In a dot314 clone with `upstream` pointing at w-winter/dot314:
+If you maintain a standalone bridge repository created with `git subtree split --prefix=extensions/pi-claude-bridge`, repeat the split to merge changes from [w-winter/dot314](https://github.com/w-winter/dot314). In a dot314 clone with `upstream` pointing at w-winter/dot314:
 
 ```bash
 git fetch upstream
 git subtree split --prefix=extensions/pi-claude-bridge upstream/main -b bridge-upstream
 ```
 
-Then, in this repository:
+Then, in the standalone repository:
 
 ```bash
 git fetch <dot314 clone> bridge-upstream
 git merge FETCH_HEAD
 ```
 
-Upstream commits regenerate `bundle/index.js`, which this repository does not keep. Resolve those conflicts with `git rm -r bundle`.
+If the standalone repository loads `src/index.ts` directly and excludes the bundle, resolve bundle conflicts there with `git rm -r bundle`. In dot314, rebuild and commit `bundle/index.js`.
