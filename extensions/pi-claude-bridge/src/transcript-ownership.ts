@@ -101,10 +101,9 @@ export function inspectTranscriptAfterLeaf(transcriptPath: string, leafUuid: str
 		if (!line) continue;
 		let raw: unknown;
 		try { raw = JSON.parse(line); } catch { return { kind: "unavailable", reason: "malformed" }; }
-		const parsed = recordSchema.safeParse(raw);
-		if (!parsed.success) return { kind: "unavailable", reason: "malformed" };
-		appended = appended || (found && isConversationInput(parsed.data));
-		found = found || parsed.data.uuid === leafUuid;
+		if (!recordSchema.validate(raw)) return { kind: "unavailable", reason: "malformed" };
+		appended = appended || (found && isConversationInput(raw));
+		found = found || raw.uuid === leafUuid;
 	}
 	if (!found) return { kind: "changed", reason: "leaf-missing" };
 	return appended ? { kind: "changed", reason: "conversation-appended" } : { kind: "unchanged" };
