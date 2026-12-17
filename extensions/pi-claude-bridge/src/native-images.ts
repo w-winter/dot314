@@ -7,12 +7,16 @@ import { debug } from "./debug.ts";
 const SOURCE_PREFIX = "[Image: source: ";
 const imageSchema = z.object({ type: z.literal("image"), source: z.object({ type: z.literal("base64"), data: z.string(), media_type: z.string() }) });
 const textSchema = z.object({ type: z.literal("text"), text: z.string() });
-type ResultContentBlock = { type: "text"; text: string } | { type: "image"; source: { type: "base64"; data: string; media_type: string } };
-/** Normalizes text and base64-image results into blocks, rejecting other content shapes. */
-export const nativeResultContentSchema = z.union([z.string(), z.array(z.union([textSchema, imageSchema]))]).transform((content): ResultContentBlock[] => {
+const resultContentBlock = z.union([textSchema, imageSchema]);
+type ResultContentBlock = z.infer<typeof resultContentBlock>;
+const resultContent = z.union([z.string(), z.array(resultContentBlock)]);
+
+/** Normalizes text and base64 images into blocks. Zod's validate() stops at the first invalid block instead of collecting an error for each one. */
+export const nativeResultContentSchema = z.unknown().refine(content => resultContent.validate(content)).transform((content): ResultContentBlock[] => {
 	if (!Array.isArray(content)) return [{ type: "text", text: content }];
 	return content.map(block => block.type === "text" ? { type: "text", text: block.text } : { type: "image", source: { type: "base64", data: block.source.data, media_type: block.source.media_type } });
 });
+
 const IMAGE_MIME_TYPES = new Map([[".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".gif", "image/gif"], [".webp", "image/webp"]]);
 
 /** Original bytes verified against Pi; data is base64 and filename is relative to the source session's tool-results directory. */

@@ -18,7 +18,7 @@ import { getProjectDir, getSessionPath, parseJsonlFile } from "cc-session-io";
 import { __testGetBridgeIntegrityState, __testSetBridgeIntegrityState, __testSetSdkQueryFactory, streamClaudeAgentSdk } from "../src/index.ts";
 import { deleteSharedSessionLane, getSharedSession, setSharedSession } from "../src/bridge-state.ts";
 import { historyDigest } from "../src/history-digest.ts";
-import { __testSetForkSession } from "../src/native-fork.ts";
+import { __testSetForkSession, planNativePrefix } from "../src/native-fork.ts";
 import { __testForkLaneCount, deleteQueryLane, laneInUse, resetStack } from "../src/query-state.ts";
 import { runInRequestLane } from "../src/request-lane.ts";
 import { syncSharedSession } from "../src/session-persistence.ts";
@@ -95,6 +95,28 @@ afterEach(() => {
 });
 
 describe("a same-account rebuild forks Claude Code's transcript", () => {
+	for (const [name, items, field] of [
+		["tool results", message => message.content, "content"],
+		["result content blocks", message => message.content[0].content, "text"],
+	]) {
+		it(`stops validating ${name} at the first invalid item`, t => {
+			writeOldTranscript();
+			const parse = JSON.parse;
+			t.mock.method(JSON, "parse", line => {
+				const record = parse(line);
+				if (record.message?.content?.[0]?.tool_use_id === "toolu_fixture_1") {
+					const blocks = items(record.message);
+					Object.defineProperty(blocks[0], field, { get() { assert.fail("validated an item after the invalid one"); } });
+					blocks.unshift(null);
+				}
+				return record;
+			});
+
+			const plan = planNativePrefix(piPriors(), OLD, cwd, claudeDir, TOOL_NAMES, PI_TOOL_NAMES);
+			assert.equal(plan.prefix.piCount, 1, "only the first prompt can be reused");
+		});
+	}
+
 	it("after an abort, keeps Claude Code's records through the last request and imports only Pi's aborted turn", async () => {
 		const old = writeOldTranscript();
 		setSharedSession({ sessionId: OLD, cursor: 5, cwd, needsRebuild: true, rebuildReason: "abort", forceRotate: true });
