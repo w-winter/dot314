@@ -42,7 +42,7 @@
     "typecheck": "tsc --noEmit"
   },
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.19.0 <26 || >=26.15.1"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-ai": {
