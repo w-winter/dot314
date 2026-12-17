@@ -10,7 +10,14 @@ import type {
 	ExtensionContext,
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent"
-import { getLanguageFromPath, getMarkdownTheme, highlightCode, SessionManager, TreeSelectorComponent } from "@earendil-works/pi-coding-agent"
+import {
+	getLanguageFromPath,
+	getMarkdownTheme,
+	highlightCode,
+	SessionManager,
+	SettingsManager,
+	TreeSelectorComponent,
+} from "@earendil-works/pi-coding-agent"
 import { Key, Markdown, matchesKey, truncateToWidth } from "@earendil-works/pi-tui"
 import { Type, type Static, type TSchema } from "typebox"
 import { Value } from "typebox/value"
@@ -675,6 +682,8 @@ async function selectSessionTreeEntry(
 				pi.setLabel(entryId, label)
 			},
 			currentLeafId ?? undefined,
+			// Start in the same filter mode as native /tree.
+			SettingsManager.inMemory(pi.getSettings()).getTreeFilterMode(),
 		)
 		const treeList = selector.getTreeList()
 		// Pi has no public tree viewport setter. Keep this one sizing assumption checked,

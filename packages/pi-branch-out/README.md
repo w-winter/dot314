@@ -50,7 +50,7 @@ Examples:
 /branch --tree
 ```
 
-The selector uses Pi's native session tree, including search, filtering, folding, labels, and sibling branches. The current leaf is initially selected. A live preview below the tree shows the focused entry before you choose where to fork. Markdown content and ordinary tool results use Pi's Markdown renderer; Bash commands and `read` results with a recognized file path receive syntax highlighting. Hidden thinking blocks are not shown. Attachment placeholders identify content that remains in the child. The footer explains whether the selected entry is included or restored as an editable prompt. Previews are capped at the reference picker's limits of 7,000 characters or 200 rendered lines, with an explicit notice; this never truncates the child session's history.
+The selector uses Pi's native session tree, including search, filtering, folding, labels, and sibling branches. The current leaf is initially selected, and the tree starts in the filter mode set by Pi's `treeFilterMode` setting, as `/tree` does. A live preview below the tree shows the focused entry before you choose where to fork. Markdown content and ordinary tool results use Pi's Markdown renderer; Bash commands and `read` results with a recognized file path receive syntax highlighting. Hidden thinking blocks are not shown. Attachment placeholders identify content that remains in the child. The footer explains whether the selected entry is included or restored as an editable prompt. Previews are capped at the reference picker's limits of 7,000 characters or 200 rendered lines, with an explicit notice; this never truncates the child session's history.
 
 | Key | Action |
 |-----|--------|
