@@ -12,9 +12,11 @@ type ToolResultMessage = Extract<Extract<SessionEntry, { type: "message" }>["mes
 type NestedToolCalls = NonNullable<ToolResultMessage["nestedCalls"]>;
 type FileMessage = { role: string; toolCallId?: string; details?: unknown; nestedCalls?: NestedToolCalls };
 type NestedFileAction = { action: FileAction; message: FileMessage };
+/** `nativeCallIds` are the ids Pi gave the call when PCC dispatched it through Pi's tool pipeline. */
+type SeenTrace = { name: string; nativeCallIds: readonly string[] };
 type CellState = {
 	id: string;
-	seen: Map<string, string>;
+	seen: Map<string, SeenTrace>;
 	completed: Set<string>;
 	evidence: FileEvidence;
 	terminal: boolean;
@@ -32,7 +34,9 @@ const BrokerSchema = Type.Object({
 const ToolResultSchema = Type.Object({
 	content: Type.Optional(Type.Unknown()), details: Type.Optional(Type.Unknown()), isError: Type.Optional(Type.Boolean()),
 });
-const TraceIdentitySchema = Type.Object({ id: Type.String(), name: Type.String() });
+const TraceIdentitySchema = Type.Object({
+	id: Type.String(), name: Type.String(), nativeCallIds: Type.Optional(Type.Array(Type.String())),
+});
 const TraceSchema = Type.Union([
 	Type.Object({ ...TraceIdentitySchema.properties, input: Type.Optional(Type.Unknown()), status: Type.Literal("done"), result: ToolResultSchema }),
 	Type.Object({ ...TraceIdentitySchema.properties, input: Type.Optional(Type.Unknown()), status: Type.Literal("error"), result: Type.Optional(ToolResultSchema) }),
@@ -162,8 +166,7 @@ function parseTrace(trace: Trace, cwd: string | null | undefined, parse: FileCal
 }
 
 /** Pi keeps each nested call's name, arguments, and status, never its result. */
-function readPiNestedCallEvidence(record: NestedToolCalls | undefined, cwd: string | null | undefined, parse: FileCallParser): FileEvidence | undefined {
-	if (!record) return undefined;
+function readPiNestedCallEvidence(record: NestedToolCalls, cwd: string | null | undefined, parse: FileCallParser): FileEvidence {
 	const evidence: FileEvidence = { version: 1, calls: [], incomplete: !record.complete };
 	for (const call of record.calls) {
 		if (!FILE_TOOLS.has(call.name) || call.status === "error") continue;
@@ -182,14 +185,33 @@ function readPiNestedCallEvidence(record: NestedToolCalls | undefined, cwd: stri
 	return evidence;
 }
 
+/**
+ * Adds the file tools Pi ran for a PCC cell that the cell's own evidence lacks. PCC sends no completions
+ * for tools that run through Pi's pipeline, such as Pi's `edit`; Pi's record links to traces by call id.
+ */
+function withPiNestedCalls(
+	evidence: FileEvidence, message: FileMessage, batch: TraceBatch | undefined, cwd: string | null | undefined, parse: FileCallParser,
+): FileEvidence {
+	const record = message.nestedCalls;
+	if (!record) return evidence;
+	const recorded = new Set(evidence.calls.map((call) => call.toolCallId));
+	const covered = new Set((batch?.traces ?? []).flatMap((trace) =>
+		Check(TraceIdentitySchema, trace) && recorded.has(trace.id) ? trace.nativeCallIds ?? [] : []));
+	const missing = readPiNestedCallEvidence({ ...record, calls: record.calls.filter((call) => !covered.has(call.id)) }, cwd, parse);
+	return { version: 1, calls: [...evidence.calls, ...missing.calls], incomplete: evidence.incomplete || missing.incomplete };
+}
+
 function readMessageEvidence(message: FileMessage, cwd: string | null | undefined, parse: FileCallParser): FileEvidence | undefined {
 	const details = message.details;
-	if (!Check(MetadataSchema, details)) return readPiNestedCallEvidence(message.nestedCalls, cwd, parse);
-	if (Object.hasOwn(details, "filesTouched")) {
-		return Check(FileEvidenceSchema, details.filesTouched) ? details.filesTouched : { version: 1, calls: [], incomplete: true };
-	}
+	const piEvidence = () => message.nestedCalls && readPiNestedCallEvidence(message.nestedCalls, cwd, parse);
+	if (!Check(MetadataSchema, details)) return piEvidence();
 	const batch = readBatch({ details });
-	if (!batch || details.codeMode !== true) return readPiNestedCallEvidence(message.nestedCalls, cwd, parse);
+	if (Object.hasOwn(details, "filesTouched")) {
+		const saved: FileEvidence = Check(FileEvidenceSchema, details.filesTouched)
+			? details.filesTouched : { version: 1, calls: [], incomplete: true };
+		return withPiNestedCalls(saved, message, batch, cwd, parse);
+	}
+	if (!batch || details.codeMode !== true) return piEvidence();
 	const evidence: FileEvidence = { version: 1, calls: [], incomplete: batch.dropped > 0 };
 	for (const trace of batch.traces) {
 		if (!Check(TraceSchema, trace) || !FILE_TOOLS.has(trace.name)) continue;
@@ -197,7 +219,7 @@ function readMessageEvidence(message: FileMessage, cwd: string | null | undefine
 		evidence.calls.push(...parsed.calls);
 		evidence.incomplete ||= parsed.incomplete;
 	}
-	return evidence;
+	return withPiNestedCalls(evidence, message, batch, cwd, parse);
 }
 
 /** Reads saved file records, pi-codex-conversion traces, or Pi's nested call records, deduplicated by nested call ID in message order. */
@@ -217,7 +239,10 @@ export function collectNestedFileActions(messages: readonly FileMessage[], cwd: 
 	return actions;
 }
 
-/** Records PCC completion events; traces supply cell ownership, never live arguments or outcomes. */
+/**
+ * Records PCC completion events, and Pi's results for file tools PCC runs through Pi's pipeline without
+ * completions. Traces supply cell ownership, never live arguments or outcomes.
+ */
 export function registerNestedFileTracking(pi: FileTrackingHost, parse: FileCallParser): void {
 	const registration = { registered: false };
 	pi.events.emit(REGISTRATION_CHANNEL, registration);
@@ -227,6 +252,8 @@ export function registerNestedFileTracking(pi: FileTrackingHost, parse: FileCall
 		if (Check(RegistrationSchema, value) && value.registered === false) value.registered = true;
 	});
 	const pending = new Map<string, ParsedFileActions>();
+	/** Results of file tools Pi ran on behalf of another tool call, by Pi's call id. */
+	const piResults = new Map<string, ParsedFileActions>();
 	const owners = new Map<string, CellState>();
 	const cells = new Map<string, CellState>();
 	const outerCells = new Map<string, string>();
@@ -267,7 +294,7 @@ export function registerNestedFileTracking(pi: FileTrackingHost, parse: FileCall
 			return cellId === undefined ? undefined : cells.get(cellId);
 		}
 		const cell = cells.get(batch.cellId) ?? {
-			id: batch.cellId, seen: new Map<string, string>(), completed: new Set<string>(),
+			id: batch.cellId, seen: new Map<string, SeenTrace>(), completed: new Set<string>(),
 			evidence: { version: 1, calls: [], incomplete: false }, terminal: false,
 		} satisfies CellState;
 		cells.set(batch.cellId, cell);
@@ -275,7 +302,7 @@ export function registerNestedFileTracking(pi: FileTrackingHost, parse: FileCall
 		const evidence = cell.evidence;
 		for (const value of batch.traces) {
 			if (!Check(TraceIdentitySchema, value)) { evidence.incomplete = true; continue; }
-			cell.seen.set(value.id, value.name);
+			cell.seen.set(value.id, { name: value.name, nativeCallIds: value.nativeCallIds ?? [] });
 			if (FILE_TOOLS.has(value.name)) {
 				owners.set(value.id, cell);
 				const parsed = pending.get(value.id);
@@ -287,11 +314,24 @@ export function registerNestedFileTracking(pi: FileTrackingHost, parse: FileCall
 		if (batch.terminal) evidence.incomplete ||= cell.seen.size < batch.dropped + batch.traces.length;
 		return cell;
 	};
+	/** Runs when a cell returns, after PCC's completions for its finished calls have arrived, so those take precedence. */
+	const recordPiResults = (cell: CellState): void => {
+		for (const [traceId, trace] of cell.seen) {
+			if (cell.completed.has(traceId) || !FILE_TOOLS.has(trace.name)) continue;
+			for (const callId of trace.nativeCallIds) {
+				const parsed = piResults.get(callId);
+				if (!parsed) continue;
+				record(cell, traceId, parsed);
+				piResults.delete(callId);
+			}
+		}
+	};
 	const finishCell = (cell: CellState): void => {
-		for (const [traceId, toolName] of cell.seen) {
-			cell.evidence.incomplete ||= FILE_TOOLS.has(toolName) && !cell.completed.has(traceId);
+		for (const [traceId, trace] of cell.seen) {
+			cell.evidence.incomplete ||= FILE_TOOLS.has(trace.name) && !cell.completed.has(traceId);
 			pending.delete(traceId);
 			owners.delete(traceId);
+			for (const callId of trace.nativeCallIds) piResults.delete(callId);
 		}
 		cells.delete(cell.id);
 		for (const [id, cellId] of outerCells) if (cellId === cell.id) outerCells.delete(id);
@@ -300,12 +340,26 @@ export function registerNestedFileTracking(pi: FileTrackingHost, parse: FileCall
 		if (event.toolName === "exec" || event.toolName === "wait") observe(event.toolCallId, event.partialResult);
 	});
 	pi.on("tool_result", (event, ctx) => {
-		if (event.toolName !== "exec" && event.toolName !== "wait") return;
+		if (event.parentToolCallId !== undefined) {
+			if (FILE_TOOLS.has(event.toolName)) {
+				piResults.set(event.toolCallId, parse({
+					toolName: event.toolName, toolArguments: event.input, cwd: ctx.cwd,
+					toolResult: { content: event.content, details: event.details, isError: event.isError },
+				}));
+			}
+			return;
+		}
+		if (event.toolName !== "exec" && event.toolName !== "wait") {
+			// Pi names nested calls `<caller id>/<n>`; calls made by tools other than cells, such as Pi's codemode, are never claimed.
+			for (const callId of piResults.keys()) if (callId.startsWith(`${event.toolCallId}/`)) piResults.delete(callId);
+			return;
+		}
 		if (event.toolName === "wait" && Check(WaitInputSchema, event.input) && cells.has(event.input.cell_id)) {
 			outerCells.set(event.toolCallId, event.input.cell_id);
 		}
 		const cell = observe(event.toolCallId, event);
 		if (!cell) return;
+		recordPiResults(cell);
 		if (event.isError || cell.terminal) finishCell(cell);
 		const evidence = cell.evidence;
 		cell.evidence = { version: 1, calls: [], incomplete: false };
@@ -317,7 +371,7 @@ export function registerNestedFileTracking(pi: FileTrackingHost, parse: FileCall
 		const details = Object.assign({}, event.details, { filesTouched: evidence });
 		return { details };
 	});
-	const clear = () => { pending.clear(); owners.clear(); cells.clear(); outerCells.clear(); };
+	const clear = () => { pending.clear(); piResults.clear(); owners.clear(); cells.clear(); outerCells.clear(); };
 	pi.on("session_start", () => { clear(); warned = false; });
 	pi.on("session_tree", clear);
 	pi.on("session_shutdown", () => {

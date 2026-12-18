@@ -25,6 +25,18 @@ function codemodeResult(id: string, nestedCalls: NonNullable<ToolResultMessage["
 	} }] satisfies SessionEntry[];
 }
 
+/** A PCC cell result carrying Pi's record of the calls the cell ran through Pi's tool pipeline. */
+function execResult<Details>(details: Details, nestedCalls: NonNullable<ToolResultMessage["nestedCalls"]>, id = "exec-1") {
+	return [{ id: `result-${id}`, parentId: null, timestamp: "2026-01-01T00:00:00.000Z", type: "message", message: {
+		role: "toolResult", toolName: "exec", toolCallId: id, timestamp: 1, content: [], details, isError: false, nestedCalls,
+	} }] satisfies SessionEntry[];
+}
+
+/** PCC records the id Pi gave each call it dispatched through Pi's pipeline. */
+function dispatched<Trace extends object>(item: Trace, ...nativeCallIds: string[]) {
+	return Object.assign(item, { nativeCallIds });
+}
+
 function trace<Input, Details>(id: string, name: string, input: Input, status = "done", details?: Details) {
 	const text = name === "rp" ? "## File Actions ✅" : "ok";
 	return { id, name, input, status, result: { content: [{ type: "text", text }], details, isError: false } };
@@ -59,7 +71,7 @@ function harness() {
 		emit(name, value) { emitter.emit(name, value); },
 	};
 	const pi: FileTrackingHost = { events, on(name, fn) { hooks[name].push(fn); } };
-	const ctx: FileTrackingContext = { hasUI: true, ui: { notify(message) { warnings.push(message); } } };
+	const ctx: FileTrackingContext = { hasUI: true, cwd, ui: { notify(message) { warnings.push(message); } } };
 	const broker = { protocol, isActive: () => true, register() {
 		throw new Error("The recorder must not subscribe to preflight");
 	}, registerCompletion(fn: (value: NestedCompletion) => void) {
@@ -91,14 +103,18 @@ function harness() {
 		start<Input>(id: string, name: string, input: Input) {
 			inputs.set(id, { name, input });
 		},
+		/** Pi's own tool_result hook for a call a cell made through Pi's pipeline; PCC sends no completion for it. */
+		piResult<Input>(toolCallId: string, parentToolCallId: string, toolName: string, input: Input, isError = false) {
+			const content = [{ type: "text" as const, text: isError ? "failed" : "ok" }];
+			for (const fn of hooks.tool_result) fn({ toolName, toolCallId, parentToolCallId, input, content, details: undefined, isError }, ctx);
+		},
 		update(details: ReturnType<typeof snapshot>, id = "exec-1") {
 			completeSnapshot(details);
 			for (const fn of hooks.tool_execution_update) fn({ toolName: "exec", toolCallId: id, partialResult: { details } });
 		},
 		finish(details: ReturnType<typeof snapshot> | undefined, id = "exec-1", toolName = "exec", isError = false, input: { cell_id?: string } = {}) {
 			completeSnapshot(details);
-			let result: ReturnType<FileTrackingHandlers["tool_result"]> = undefined;
-			for (const fn of hooks.tool_result) result = fn({ toolName, toolCallId: id, input, details, isError }, ctx) ?? result;
+			const result = hooks.tool_result.map((fn) => fn({ toolName, toolCallId: id, input, content: [], details, isError }, ctx)).find(Boolean);
 			if (isError) inputs.clear();
 			return entries(result?.details ?? details, id);
 		},
@@ -296,6 +312,37 @@ test("evidence gaps in saved history drop unknown operations without console out
 	], cwd);
 	assert.deepEqual(files.map((file) => [file.path, [...file.operations]]), [["/project/kept.ts", ["read"]]]);
 	assert.equal(warn.mock.callCount(), 0);
+});
+
+test("cells record file tools that Pi ran for them without PCC completions", () => {
+	const h = harness();
+	h.update(snapshot([trace("edit", "edit", { path: "edited.ts" }, "running")], "running"));
+	h.piResult("exec-1/1", "exec-1", "edit", { path: "edited.ts", edits: [{ oldText: "a", newText: "b" }] });
+	h.piResult("exec-1/2", "exec-1", "write", { path: "failed.ts", content: "x" }, true);
+	const saved = h.finish(snapshot([
+		dispatched(trace("edit", "edit", { path: "edited.ts" }), "exec-1/1"),
+		dispatched(trace("write", "write", { path: "failed.ts" }, "error"), "exec-1/2"),
+	]));
+	assert.deepEqual(collectFilesTouched(saved, cwd).map((file) => file.path), ["/project/edited.ts"]);
+	assert.deepEqual(h.warnings, []);
+});
+
+test("saved cells recover file tools from Pi's call record without repeating recorded calls", () => {
+	const noOp = { cmd: `rp-cli -c apply_edits -j '${JSON.stringify({ path: "/project/unchanged.ts", search: "a", replace: "a" })}'` };
+	const details = {
+		...snapshot([
+			dispatched(trace("edit", "edit", { path: "/project/edited.ts" }), "exec-1/1"),
+			dispatched(trace("shell", "exec_command", noOp), "exec-1/2"),
+		]),
+		// Written by a recorder that received PCC's no-op completion for the shell call and nothing for the edit.
+		filesTouched: { version: 1, incomplete: true, calls: [{ toolCallId: "shell", actions: [] }] },
+	};
+	const saved = execResult(details, { complete: true, calls: [
+		{ id: "exec-1/1", name: "edit", status: "ok", arguments: { path: "/project/edited.ts", edits: [] } },
+		{ id: "exec-1/2", name: "exec_command", status: "ok", arguments: noOp },
+		{ id: "exec-1/3", name: "write", status: "error", arguments: { path: "/project/failed.ts", content: "x" } },
+	] });
+	assert.deepEqual(collectFilesTouched(saved, cwd).map((file) => [file.path, [...file.operations]]), [["/project/edited.ts", ["edit"]]]);
 });
 
 test("truncated read output does not make a known read incomplete", () => {

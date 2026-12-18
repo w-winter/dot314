@@ -47,11 +47,12 @@ export const NestedCompletionSchema = Type.Object({
 });
 export type NestedCompletion = Static<typeof NestedCompletionSchema>;
 
-export type FileTrackingContext = Pick<ExtensionContext, "hasUI"> & { ui: Pick<ExtensionContext["ui"], "notify"> };
+export type FileTrackingContext = Pick<ExtensionContext, "hasUI" | "cwd"> & { ui: Pick<ExtensionContext["ui"], "notify"> };
 export type ResultEnvelope = { details: unknown };
 export type FileTrackingHandlers = {
 	tool_execution_update: (event: Pick<ToolExecutionUpdateEvent, "toolName" | "toolCallId"> & { partialResult: ResultEnvelope }) => void;
-	tool_result: (event: Pick<ToolResultEvent, "toolName" | "toolCallId" | "details" | "isError"> & { input: unknown },
+	tool_result: (event: Pick<ToolResultEvent, "toolName" | "toolCallId" | "parentToolCallId" | "content" | "details" | "isError">
+		& { input: unknown },
 		ctx: FileTrackingContext) => { details: { filesTouched: FileEvidence } } | void;
 	session_start: () => void;
 	session_tree: () => void;
