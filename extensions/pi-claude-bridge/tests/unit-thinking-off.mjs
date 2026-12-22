@@ -59,14 +59,29 @@ describe("Pi thinking off", () => {
 		assert.deepEqual(offShown, {
 			"claude-fable-5-2": false,
 			"claude-fable-5-1": false,
+			"claude-opus-5-6": false,
 			"claude-opus-5-5": false,
 			"claude-opus-5": true,
 			"claude-opus-4-8": true,
+			"claude-sonnet-5-6": false,
 			"claude-sonnet-5-5": false,
 			"claude-sonnet-5": true,
 			"claude-haiku-5-5": false,
 		});
 	});
+
+	for (const id of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+		it(`offers and forwards Claude Code's effort levels for ${id}`, () => {
+			const model = modelById(id);
+			const levels = ["low", "medium", "high", "xhigh", "max"];
+			assert.deepEqual(getSupportedThinkingLevels(model), levels);
+			for (const level of levels) {
+				const options = optionsFor(model, level);
+				assert.equal(options.model, id);
+				assert.equal(options.effort, level);
+			}
+		});
+	}
 
 	it("leaves every other level's options without a thinking mode", () => {
 		for (const model of MODELS) {

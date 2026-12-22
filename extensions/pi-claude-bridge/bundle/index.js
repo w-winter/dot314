@@ -21584,8 +21584,10 @@ function extractUserPromptBlocks(messages) {
 var FABLE_5_2_MODEL_ID = "claude-fable-5-2";
 var FABLE_5_1_MODEL_ID = "claude-fable-5-1";
 var FABLE_FALLBACK_MODEL_ID = "claude-opus-4-8";
+var OPUS_5_6_MODEL_ID = "claude-opus-5-6";
 var OPUS_5_5_MODEL_ID = "claude-opus-5-5";
 var OPUS_5_MODEL_ID = "claude-opus-5";
+var SONNET_5_6_MODEL_ID = "claude-sonnet-5-6";
 var SONNET_5_5_MODEL_ID = "claude-sonnet-5-5";
 var SONNET_5_MODEL_ID = "claude-sonnet-5";
 var HAIKU_5_5_MODEL_ID = "claude-haiku-5-5";
@@ -21598,11 +21600,13 @@ function fallbackModelForPrimaryModel(modelId) {
 var MODEL_IDS_IN_ORDER = [
   FABLE_5_2_MODEL_ID,
   FABLE_5_1_MODEL_ID,
+  OPUS_5_6_MODEL_ID,
   OPUS_5_5_MODEL_ID,
   OPUS_5_MODEL_ID,
   FABLE_FALLBACK_MODEL_ID,
   "claude-opus-4-7",
   "claude-opus-4-6",
+  SONNET_5_6_MODEL_ID,
   SONNET_5_5_MODEL_ID,
   SONNET_5_MODEL_ID,
   "claude-sonnet-4-6",
@@ -21624,6 +21628,15 @@ var FALLBACK_MODELS = {
     name: "Claude Fable 5.1",
     reasoning: true,
     thinkingLevelMap: { off: null, xhigh: "xhigh", max: "max" },
+    input: ["text", "image"],
+    contextWindow: 1e6,
+    maxTokens: 128e3
+  },
+  [OPUS_5_6_MODEL_ID]: {
+    id: OPUS_5_6_MODEL_ID,
+    name: "Claude Opus 5.6",
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh", max: "max" },
     input: ["text", "image"],
     contextWindow: 1e6,
     maxTokens: 128e3
@@ -21651,6 +21664,15 @@ var FALLBACK_MODELS = {
     name: "Claude Opus 4.8",
     reasoning: true,
     thinkingLevelMap: { xhigh: "xhigh" },
+    input: ["text", "image"],
+    contextWindow: 1e6,
+    maxTokens: 128e3
+  },
+  [SONNET_5_6_MODEL_ID]: {
+    id: SONNET_5_6_MODEL_ID,
+    name: "Claude Sonnet 5.6",
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh", max: "max" },
     input: ["text", "image"],
     contextWindow: 1e6,
     maxTokens: 128e3

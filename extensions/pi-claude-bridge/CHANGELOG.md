@@ -4,6 +4,10 @@ Notable changes to this fork, newest first. The fork has no version numbers yet,
 
 ## 2026-12-22
 
+### Added
+
+- Opus 5.6 (`pi-claude/claude-opus-5-6`) and Sonnet 5.6 (`pi-claude/claude-sonnet-5-6`) are available in Pi's model menu with Claude Code 2.1.354 or later. Both support 1M tokens of context, 128K tokens of output, text and image input, and effort levels from low to max.
+
 ### Changed
 
 - When Claude declines a request, the bridge stops and shows the error instead of letting Claude Code retry or switch models. Use `/model` to choose another model. The error includes a `claude_refusal` diagnostic even when Claude Code reports the refusal only in the final result.

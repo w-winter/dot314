@@ -35,18 +35,26 @@ describe("MODELS projection", () => {
 		assert.deepEqual(models.map((m) => m.id), MODEL_IDS_IN_ORDER);
 	});
 
-	it("lists Fable 5.2 and Fable 5.1 first, then Opus 5.5 ahead of older Opus models", () => {
+	it("lists Fable 5.2 and Fable 5.1 first, then Opus 5.6 ahead of older Opus models", () => {
 		const models = buildModels(MODEL_IDS_IN_ORDER.map(mockPiAiModel));
 		assert.equal(models[0]?.id, FABLE_5_2_MODEL_ID);
 		assert.equal(models[1]?.id, FABLE_5_1_MODEL_ID);
-		assert.equal(models[2]?.id, OPUS_5_5_MODEL_ID);
-		assert.equal(models[3]?.id, OPUS_5_MODEL_ID);
-		assert.equal(models[4]?.id, FABLE_FALLBACK_MODEL_ID);
+		assert.equal(models[2]?.id, "claude-opus-5-6");
+		assert.equal(models[3]?.id, OPUS_5_5_MODEL_ID);
+		assert.equal(models[4]?.id, OPUS_5_MODEL_ID);
+		assert.equal(models[5]?.id, FABLE_FALLBACK_MODEL_ID);
 	});
 
 	it("fills supported model metadata missing from pi-ai and drops unknown missing IDs", () => {
 		const models = buildModels([mockPiAiModel("claude-haiku-4-5")]);
-		assert.deepEqual(models.map((m) => m.id), ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-haiku-4-5"]);
+		assert.deepEqual(models.map((m) => m.id), ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-haiku-4-5"]);
+		for (const [id, name] of [["claude-opus-5-6", "Claude Opus 5.6"], ["claude-sonnet-5-6", "Claude Sonnet 5.6"]]) {
+			const model = models.find(m => m.id === id);
+			assert.equal(model.name, name);
+			assert.equal(model.contextWindow, 1000000);
+			assert.equal(model.maxTokens, 128000);
+			assert.deepEqual(model.input, ["text", "image"]);
+		}
 		assert.equal(models.find((m) => m.id === "claude-haiku-5-5")?.name, "Claude Haiku 5.5");
 		assert.equal(models.find((m) => m.id === "claude-haiku-5-5")?.contextWindow, 1000000);
 		assert.equal(models.find((m) => m.id === "claude-haiku-5-5")?.maxTokens, 128000);
