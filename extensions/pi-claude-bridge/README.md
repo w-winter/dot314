@@ -128,6 +128,7 @@ Claude Sonnet 5.5 (`pi-claude/claude-sonnet-5-5`) requires [Claude Code 2.1.284 
 ## Features
 
 - Select Claude models from Pi's model menu, including `pi-claude/claude-sonnet-5-5`, `pi-claude/claude-opus-5-5`, `pi-claude/claude-fable-5-2` and `pi-claude/claude-fable-5-1`.
+- If Claude declines a request, Pi shows the error and keeps your selected model. Use `/model` to choose another model before resending the request.
 - Run Pi tool calls during Claude conversations.
 - Steer Claude while a Pi tool runs.
 - Resume the Claude conversation across Pi turns.
@@ -240,7 +241,7 @@ This comparison uses [Kendex's `@vanillagreen/pi-claude-bridge` 4.0.8](https://g
 - Adds Sonnet 5.5 and Fable 5.2 to the supported model list. Thinking "off" sends disabled thinking where supported; Pi hides that choice for Fable 5.2, Fable 5.1, Opus 5.5 and Sonnet 5.5.
 - Provides `/pi-claude models` to inspect the selected account's Claude Code picker catalog without a model request or filtering Pi's supported model list.
 - Reports the latest underlying Claude request's usage so internal requests do not multiply Pi's context estimate. Reasoning tokens and cache writes with a one-hour lifetime are reported as subsets; these counters do not measure total subscription consumption.
-- Announces when Claude Code switches the session to another model after a refusal. When Claude Code reports a terminal refusal, the error includes a `claude_refusal` diagnostic with the model and any category or replacement model the SDK supplied.
+- Stops on a refusal and includes a `claude_refusal` diagnostic in the error. Retry extensions can use this diagnostic to distinguish a refusal from a transient failure.
 
 ### Diagnostics and distribution
 

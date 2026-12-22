@@ -223,6 +223,16 @@ describe("Claude Code retractions", () => {
 			{ originalModel: opus55.id, fallbackModel: reply.message.model, category: "general_harms" });
 	});
 
+	it("stops on a refusal even when Claude Code sends only the result", async () => {
+		__testSetSdkQueryFactory(() => fakeSdkQuery([
+			{ type: "result", subtype: "success", is_error: true, result: "", stop_reason: "refusal" },
+		]));
+		const { final } = await consumeLikePi(streamClaudeAgentSdk(opus55, context));
+		assert.equal(final.stopReason, "error");
+		assert.match(final.errorMessage, /Claude declined this request.*\/model/);
+		assert.deepEqual(final.diagnostics?.find(d => d.type === "claude_refusal")?.details, { originalModel: opus55.id });
+	});
+
 	it("keeps a terminal refusal and its SDK facts when the iterator subsequently throws", async () => {
 		__testSetSdkQueryFactory(() => fakeSdkQuery([
 			{ type: "system", subtype: "init", session_id: "native" },
@@ -234,7 +244,8 @@ describe("Claude Code retractions", () => {
 		]));
 		const { final } = await consumeLikePi(streamClaudeAgentSdk(opus55, context));
 		assert.equal(final.stopReason, "error");
-		assert.equal(final.errorMessage, "Claude declined.");
+		assert.match(final.errorMessage, /Claude declined\./);
+		assert.match(final.errorMessage, /\/model/);
 		assert.deepEqual(final.content.map(block => block.text), ["Keep this."]);
 		assert.deepEqual(final.diagnostics?.find(d => d.type === "claude_refusal")?.details, { originalModel: opus55.id, category: "general_harms" });
 	});

@@ -3,8 +3,7 @@
 
 export const FABLE_5_2_MODEL_ID = "claude-fable-5-2";
 export const FABLE_5_1_MODEL_ID = "claude-fable-5-1";
-// Opus 4.8 is both a selectable model and the safety-fallback target for the
-// primaries whose classifiers can decline a turn (Fable 5.2, Fable 5.1, Opus 5.5, Opus 5).
+// Claude Code uses this model when the primary is overloaded or unavailable.
 export const FABLE_FALLBACK_MODEL_ID = "claude-opus-4-8";
 export const OPUS_5_5_MODEL_ID = "claude-opus-5-5";
 export const OPUS_5_MODEL_ID = "claude-opus-5";

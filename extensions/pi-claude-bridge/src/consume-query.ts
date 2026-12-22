@@ -23,7 +23,7 @@ import { noteAnomaly } from "./agent-notice.ts";
 import { modelDisplayName } from "./models.ts";
 import { type QueryContext } from "./query-state.ts";
 import { RATE_LIMIT_AUTO_RESUME_EVENT, RATE_LIMIT_TOKEN, formatAllowedRateLimitWarning, formatResetTimestamp, isUsageLimitMessage, uniqueNonEmptyLines, type RejectedClaudeLimit } from "./rate-limit.ts";
-import { ReplyRetractions, refusalDiagnostic, refusalError } from "./reply-retractions.ts";
+import { type RefusalNotice, ReplyRetractions, refusalDiagnostic, refusalError } from "./reply-retractions.ts";
 import { abortSdkQuery, sdkQueryAbandoned } from "./query-teardown.ts";
 import { activeStreamIdleWatchdogs } from "./stream-idle-watchdog.ts";
 import { logClaudeCodeVersion } from "./versions.ts";
@@ -178,7 +178,7 @@ export async function consumeQuery(
 	let failure: ClaudeAttemptFailure | undefined;
 	let accountProbe: Promise<void> | undefined;
 	const retractions = new ReplyRetractions();
-	let refusal: AssistantMessageDiagnostic | undefined;
+	let refusal: RefusalNotice | undefined;
 	const holdFailure = (next: ClaudeAttemptFailure | undefined): void => {
 		failure = next;
 		if (attemptFailureBox) attemptFailureBox.failure = next;
@@ -260,7 +260,7 @@ export async function consumeQuery(
 				queryCtx.timing?.phase("sdkResult");
 				if (message.is_error && message.stop_reason === "refusal") {
 					// The SDK throws after an error result. Finish on the authoritative result instead.
-					holdFailure({ message: refusalError(message), refusal });
+					holdFailure({ message: refusalError(message), refusal: refusalDiagnostic(model.id, refusal) });
 					await Promise.race([iterator.return(undefined), abandoned]);
 					return { capturedSessionId, failure };
 				}
@@ -357,18 +357,15 @@ export async function consumeQuery(
 						});
 					}
 				} else if (message.subtype === "model_refusal_no_fallback") {
-					refusal = refusalDiagnostic(message);
+					refusal = message;
 				} else if (message.subtype === "model_refusal_fallback" && message.scope !== "local") {
 					const originalModel = message.original_model;
 					const replacementModel = message.fallback_model;
-					refusal = refusalDiagnostic(message);
+					refusal = message;
 					retractions.retract(queryCtx, message.retracted_message_uuids);
 					const current = queryCtx.turnOutput.responseModel ?? queryCtx.turnOutput.model;
 					if (current === originalModel) updateTurnResponseModel(replacementModel, queryCtx);
 					debug("consumeQuery: model_refusal_fallback", JSON.stringify({ originalModel, replacementModel }));
-					// Announce every reroute: Claude Code picks the target per refusal
-					// category (Opus 5.5 can land on Opus 5 or Opus 4.8), not only the
-					// fallback model the bridge configures.
 					if (replacementModel !== originalModel) {
 						safeNotify(
 							`Pi Claude switched ${modelDisplayName(originalModel)} to ${modelDisplayName(replacementModel)} after Claude Code safety fallback.`,

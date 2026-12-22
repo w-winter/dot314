@@ -3,7 +3,7 @@ import type { AssistantMessage, AssistantMessageDiagnostic } from "@earendil-wor
 import { discardReplyBlocks } from "./assistant-stream.ts";
 import type { QueryContext } from "./query-state.ts";
 
-type RefusalNotice = SDKModelRefusalFallbackMessage | SDKModelRefusalNoFallbackMessage;
+export type RefusalNotice = SDKModelRefusalFallbackMessage | SDKModelRefusalNoFallbackMessage;
 
 /** One SDK query can span several Pi turns. A retraction belongs only to the still-open turn. */
 export class ReplyRetractions {
@@ -63,16 +63,20 @@ function matchesBlock(block: AssistantMessage["content"][number], sdk: SDKAssist
 	return sdk.type === "tool_use" && block.id === sdk.id;
 }
 
-/** Preserve only the SDK's structured refusal facts, never text inferred from the failure. */
-export function refusalDiagnostic(notice: RefusalNotice): AssistantMessageDiagnostic {
-	const details: NonNullable<AssistantMessageDiagnostic["details"]> = { originalModel: notice.original_model };
-	// compat-ok: SDK refusal events distinguish a reported reroute from a terminal refusal.
-	if (notice.subtype === "model_refusal_fallback") details.fallbackModel = notice.fallback_model;
-	if (notice.api_refusal_category !== undefined) details.category = notice.api_refusal_category;
+/** The result identifies a refusal even when Claude Code omits the separate notice. */
+export function refusalDiagnostic(modelId: string, notice: RefusalNotice | undefined): AssistantMessageDiagnostic {
+	const details: NonNullable<AssistantMessageDiagnostic["details"]> = { originalModel: modelId };
+	if (notice !== undefined) {
+		details.originalModel = notice.original_model;
+		if (notice.api_refusal_category !== undefined) details.category = notice.api_refusal_category;
+		// compat-ok: The SDK names a replacement only when Claude Code switched models.
+		if (notice.subtype === "model_refusal_fallback") details.fallbackModel = notice.fallback_model;
+	}
 	return { type: "claude_refusal", timestamp: Date.now(), details };
 }
 
 export function refusalError(result: SDKResultMessage): string {
 	const detail = result.subtype === "success" ? result.result : result.errors.join("\n");
-	return detail || "Claude declined this request.";
+	const message = "Claude declined this request. Use /model to choose another model.";
+	return detail ? `${message}\n${detail}` : message;
 }

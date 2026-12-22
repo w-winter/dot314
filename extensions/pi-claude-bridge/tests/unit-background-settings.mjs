@@ -50,6 +50,8 @@ it("keeps Claude Code memory, automatic file expansion and silent-turn reminders
 	assertPiOwnsContext(queryOptions);
 	assert.equal(queryOptions.settings.env.CLAUDE_CODE_DISABLE_FILE_MENTIONS, "1");
 	assert.equal(queryOptions.settings.env.CLAUDE_CODE_SILENT_TURN_REMINDER, "0");
+	assert.equal(queryOptions.settings.env.CLAUDE_CODE_DISABLE_REFUSAL_RETRY, "1");
+	assert.equal(queryOptions.settings.env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK, "1");
 	assert.equal(queryOptions.settings.fastMode, true);
 	assert.ok(queryOptions.settings.claudeMdExcludes.includes("**/CLAUDE.md"));
 });

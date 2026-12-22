@@ -12,6 +12,9 @@ export function bridgeSettings(): Settings {
 		env: {
 			CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
 			CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+			// Claude Code can retry the same model before switching to another one.
+			CLAUDE_CODE_DISABLE_REFUSAL_RETRY: "1",
+			CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
 			CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
 		},
 	};

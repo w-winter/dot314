@@ -163,11 +163,7 @@ export function buildClaudeQueryOptions(input: BuildClaudeQueryOptionsInput): Bu
 	// without overriding the model's thinking mode alongside our `--effort`.
 	// A configured effort still applies with thinking off; the display does not.
 	if (effort && !thinkingOff) extraArgs["thinking-display"] = "summarized";
-	// With a managed Fable pool, let every account's model-scoped allowance run
-	// out (rotation) before changing models — the CLI's own Opus fallback would
-	// silently skip accounts whose Fable quota is still available. Once the
-	// router explicitly selects Opus, its normal Opus→4.8 safety fallback is
-	// back on.
+	// Try every managed account's Fable allowance before switching to Opus.
 	const fallbackModel = Boolean(account) && isFableModel(requestedModel.id) && queryModel.id === requestedModel.id
 		? undefined
 		: fallbackModelForPrimaryModel(queryModel.id);

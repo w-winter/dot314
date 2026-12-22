@@ -2,6 +2,12 @@
 
 Notable changes to this fork, newest first. The fork has no version numbers yet, so changes are grouped by the date they landed on main (Pacific time). A change that took several days to finish sits under the day it was finished. Each entry says what was wrong or missing, and what the bridge does now. Most entries list the commits behind them.
 
+## 2026-12-22
+
+### Changed
+
+- When Claude declines a request, the bridge stops and shows the error instead of letting Claude Code retry or switch models. Use `/model` to choose another model. The error includes a `claude_refusal` diagnostic even when Claude Code reports the refusal only in the final result.
+
 ## 2026-12-13
 
 ### Changed

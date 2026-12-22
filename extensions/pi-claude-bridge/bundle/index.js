@@ -59329,6 +59329,9 @@ function bridgeSettings() {
     env: {
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
       CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+      // Claude Code can retry the same model before switching to another one.
+      CLAUDE_CODE_DISABLE_REFUSAL_RETRY: "1",
+      CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
       CLAUDE_CODE_SILENT_TURN_REMINDER: "0"
     }
   };
@@ -59594,15 +59597,20 @@ function matchesBlock(block, sdk) {
   if (block.type === "thinking") return sdk.type === "thinking" && block.thinking === sdk.thinking;
   return sdk.type === "tool_use" && block.id === sdk.id;
 }
-function refusalDiagnostic(notice) {
-  const details = { originalModel: notice.original_model };
-  if (notice.subtype === "model_refusal_fallback") details.fallbackModel = notice.fallback_model;
-  if (notice.api_refusal_category !== void 0) details.category = notice.api_refusal_category;
+function refusalDiagnostic(modelId, notice) {
+  const details = { originalModel: modelId };
+  if (notice !== void 0) {
+    details.originalModel = notice.original_model;
+    if (notice.api_refusal_category !== void 0) details.category = notice.api_refusal_category;
+    if (notice.subtype === "model_refusal_fallback") details.fallbackModel = notice.fallback_model;
+  }
   return { type: "claude_refusal", timestamp: Date.now(), details };
 }
 function refusalError(result) {
   const detail = result.subtype === "success" ? result.result : result.errors.join("\n");
-  return detail || "Claude declined this request.";
+  const message = "Claude declined this request. Use /model to choose another model.";
+  return detail ? `${message}
+${detail}` : message;
 }
 
 // src/consume-query.ts
@@ -59744,7 +59752,7 @@ async function consumeQuery(sdkQuery2, queryCtx, customToolNameToPi, model, brid
       case "result":
         queryCtx.timing?.phase("sdkResult");
         if (message.is_error && message.stop_reason === "refusal") {
-          holdFailure({ message: refusalError(message), refusal });
+          holdFailure({ message: refusalError(message), refusal: refusalDiagnostic(model.id, refusal) });
           await Promise.race([iterator.return(void 0), abandoned]);
           return { capturedSessionId, failure: failure2 };
         }
@@ -59810,11 +59818,11 @@ async function consumeQuery(sdkQuery2, queryCtx, customToolNameToPi, model, brid
             });
           }
         } else if (message.subtype === "model_refusal_no_fallback") {
-          refusal = refusalDiagnostic(message);
+          refusal = message;
         } else if (message.subtype === "model_refusal_fallback" && message.scope !== "local") {
           const originalModel = message.original_model;
           const replacementModel = message.fallback_model;
-          refusal = refusalDiagnostic(message);
+          refusal = message;
           retractions.retract(queryCtx, message.retracted_message_uuids);
           const current = queryCtx.turnOutput.responseModel ?? queryCtx.turnOutput.model;
           if (current === originalModel) updateTurnResponseModel(replacementModel, queryCtx);
