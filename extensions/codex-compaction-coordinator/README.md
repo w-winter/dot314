@@ -13,7 +13,7 @@ Aside: the other compaction-related extension in this repo, [`model-aware-compac
 
 ## Behavior
 
-For Codex models, the compaction method selected in `/codex-provider context` determines which extension writes the summary:
+For Codex models, the compaction method selected in `/openai-codex context` determines which extension writes the summary:
 
 - **Pi summary** uses grounded-compaction, including its model presets, prompt, file tracking, and user-message retention.
 - **Codex V2** and **Both** use pi-codex-provider when its native compaction is active.
