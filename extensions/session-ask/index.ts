@@ -31,10 +31,9 @@ import {
     type Scope,
     type TranscriptSelection,
     readSessionHeaderFromJsonl,
-    type RenderedEntry,
 } from "./session-transcript.mts";
 import { runSessionCode, sessionCodeTool } from "./session-code.ts";
-import { readEntry, scopeSchema, selectionFields, sessionReadParams } from "./retrieval.ts";
+import { analystReadTool, readEntry, scopeSchema, searchEntries, searchTool, selectionFields, sessionReadParams, windowTool } from "./retrieval.ts";
 
 const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -83,7 +82,7 @@ type ExtensionConfig = {
     /** Max search results returned by session_search */
     maxSearchResults: number;
 
-    /** Max entries returned by session_read */
+    /** Max entries per session_window or script page */
     maxReadEntries: number;
 };
 
@@ -424,34 +423,16 @@ async function runSessionAsk(params: RunSessionAskParams): Promise<string> {
                 maxDepth: Type.Optional(Type.Integer({ description: "Max parent depth", minimum: 1, maximum: 50 })),
             }),
         },
-        {
-            name: "session_search",
-            description: "Search the rendered session transcript. Returns matching entry headers and a one-line preview.",
-            parameters: Type.Object({
-                query: Type.String({ description: "Substring or regex to search for" }),
-                mode: Type.Optional(Type.Union([
-                    Type.Literal("substring"),
-                    Type.Literal("regex"),
-                ], { description: "Search mode" })),
-                ignoreCase: Type.Optional(Type.Boolean({ description: "Case-insensitive search (default true)" })),
-                limit: Type.Optional(Type.Integer({ description: "Max results", minimum: 1, maximum: 200 })),
-            }),
-        },
-        {
-            name: "session_read",
-            description: "Read a window of rendered entries by entry index (1-based).",
-            parameters: Type.Object({
-                startIndex: Type.Integer({ description: "Entry index to start at (1-based)", minimum: 1 }),
-                limit: Type.Integer({ description: "Number of entries to return", minimum: 1, maximum: 200 }),
-            }),
-        },
+        searchTool,
+        analystReadTool,
+        windowTool,
         sessionCodeTool,
     ];
 
     const explorationStrategyLines = [
         "1) Use session_meta (and session_lineage if relevant)",
-        "2) Use session_search with keywords or a supplied Pi entry ID. Match IDs against entry headers, not references in the text.",
-        "3) Use session_read around the most relevant matches",
+        "2) Use session_read for a known entry ID, or session_search with keywords.",
+        "3) Check context with session_window. Use the entry header, not IDs quoted in message text.",
         "4) Use session_code to filter, count, or compare entries. Read until the page is empty before reporting totals.",
         "5) Answer the user's question concisely with citations",
     ];
@@ -537,66 +518,23 @@ ${explorationStrategyLines.join("\n")}
                             return { id: tc.id, name: toolName, text: lines.join("\n"), isError: false };
                         }
 
-                        if (toolName === "session_search") {
-                            const query = String(toolArgs.query ?? "");
-                            const mode = String(toolArgs.mode ?? "substring");
-                            const ignoreCase = toolArgs.ignoreCase !== undefined ? Boolean(toolArgs.ignoreCase) : true;
-                            const limit = Math.min(
-                                config.maxSearchResults,
-                                Math.max(1, Number(toolArgs.limit ?? config.maxSearchResults)),
-                            );
-
-                            const needle = ignoreCase ? query.toLowerCase() : query;
-
-                            const matches: RenderedEntry[] = [];
-                            let regex: RegExp | null = null;
-                            if (mode === "regex") {
-                                try {
-                                    regex = new RegExp(query, ignoreCase ? "i" : "");
-                                } catch {
-                                    regex = null;
-                                }
-                            }
-
-                            for (const e of renderedEntries) {
-                                if (matches.length >= limit) break;
-
-                                const content = formatEntry(e);
-                                const hay = ignoreCase ? content.toLowerCase() : content;
-
-                                const ok = regex ? regex.test(hay) : hay.includes(needle);
-                                if (!ok) continue;
-
-                                matches.push(e);
-                            }
-
-                            const lines = [
-                                `Search: ${query} (mode=${mode}, ignoreCase=${ignoreCase}, limit=${limit})`,
-                                `Matches: ${matches.length}`,
-                                "",
-                                ...matches.map((m) => {
-                                    return `- ${m.header} ${truncateLine(m.text).text}`;
-                                }),
-                            ];
-
-                            return {
-                                id: tc.id,
-                                name: toolName,
-                                text: lines.join("\n"),
-                                isError: false,
-                            };
+                        if (toolName === searchTool.name) {
+                            if (!Check(searchTool.parameters, toolArgs)) throw new Error("Invalid session_search arguments");
+                            const text = searchEntries(renderedEntries, toolArgs, config);
+                            return { id: tc.id, name: toolName, text, isError: false };
                         }
 
-                        if (toolName === "session_read") {
-                            const startIndex = Math.max(1, Number(toolArgs.startIndex ?? 1));
-                            const limit = Math.min(config.maxReadEntries, Math.max(1, Number(toolArgs.limit ?? 50)));
+                        if (toolName === analystReadTool.name) {
+                            if (!Check(analystReadTool.parameters, toolArgs)) throw new Error("Invalid session_read arguments");
+                            const text = readEntry(renderedEntries, toolArgs, config.toolResultMaxChars);
+                            return { id: tc.id, name: toolName, text, isError: false };
+                        }
 
-                            const startPos = renderedEntries.findIndex((e) => e.index >= startIndex);
-                            const slice = startPos >= 0 ? renderedEntries.slice(startPos, startPos + limit) : [];
-
-                            const out = slice.map(formatEntry);
-                            const text = out.join("\n");
-
+                        if (toolName === windowTool.name) {
+                            if (!Check(windowTool.parameters, toolArgs)) throw new Error("Invalid session_window arguments");
+                            const start = renderedEntries.findIndex(entry => entry.index >= toolArgs.startIndex);
+                            const limit = Math.min(config.maxReadEntries, toolArgs.limit);
+                            const text = start < 0 ? "" : renderedEntries.slice(start, start + limit).map(formatEntry).join("\n");
                             return { id: tc.id, name: toolName, text, isError: false };
                         }
 

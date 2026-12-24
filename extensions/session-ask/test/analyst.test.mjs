@@ -80,6 +80,59 @@ test("analyst scripts cannot invoke the main agent's tools", async (t) => {
     assert.match(result.content[0].text, /exec_command/);
 });
 
+test("search pages through the newest matching tool results and shows the matching passage", async t => {
+    const row = (id, parentId, toolName, text) => ({
+        type: "message", id, parentId, message: { role: "toolResult", toolName, content: [{ type: "text", text }] },
+    });
+    const history = [
+        row("11111111", "ba5eba11", "exec", "Rollout approved."),
+        row("22222222", "11111111", "exec", "Earlier noise\n".repeat(900) + "Correction: rollout postponed."),
+        row("33333333", "22222222", "bash", "Rollout from a different tool."),
+        { type: "message", id: "44444444", parentId: "33333333", message: fauxAssistantMessage(fauxToolCall("exec", { code: "rollout()" })) },
+    ];
+    const pages = [];
+    const result = await analyst(t, messages => {
+        const query = { query: "rollout", role: "toolResult", tool: "exec", limit: 1 };
+        if (messages.length > 1) {
+            pages.push(messages.at(-1).content[0].text);
+            if (pages.length === 2) return fauxAssistantMessage("Checked both pages.");
+            query.cursor = Number(/nextCursor=(\d+)/.exec(pages[0])?.[1]);
+        }
+        return fauxAssistantMessage(fauxToolCall("session_search", query), { stopReason: "toolUse" });
+    }, { history });
+    assert.ok(!result.isError);
+    assert.match(pages[0], /Correction: rollout postponed/);
+    assert.match(pages[0], /nextCursor=\d+/);
+    assert.doesNotMatch(pages[0], /11111111|33333333|44444444/);
+    assert.match(pages[1], /Rollout approved/);
+    assert.doesNotMatch(pages[1], /nextCursor|postponed/);
+});
+
+test("analyst tools distinguish a grounded summary, custom message, and original evidence", async t => {
+    const history = [
+        { type: "custom_message", id: "f1eef1ee", parentId: "ba5eba11", customType: "intercom_message", content: "Colleague: payment cleared." },
+        { type: "compaction", id: "dededede", parentId: "f1eef1ee", firstKeptEntryId: "f1eef1ee",
+            summary: "Earlier summary\nA stale copy of the message.", details: { groundedRetention: {
+                version: 1, summaryBody: "Earlier summary", retainedEntryIds: ["ba5eba11"],
+                decisions: { ba5eba11: { contentHash: "a".repeat(64), action: "reference", note: "Old description." } },
+            } },
+        },
+    ];
+    let output;
+    await analyst(t, messages => {
+        if (messages.length === 1) return fauxAssistantMessage([
+            fauxToolCall("session_read", { entryId: "dededede" }),
+            fauxToolCall("session_search", { query: "cleared", role: "custom" }),
+        ], { stopReason: "toolUse" });
+        output = messages.slice(-2).map(m => m.content[0].text);
+        return fauxAssistantMessage("Inspected both sources.");
+    }, { history });
+    assert.match(output[0], /Earlier summary/);
+    assert.match(output[0], /ba5eba11:reference/);
+    assert.doesNotMatch(output[0], /stale copy|Wait for finance/);
+    assert.match(output[1], /intercom_message.*Colleague: payment cleared/s);
+});
+
 test("an analyst provider failure is reported instead of returning an empty answer", async (t) => {
     const result = await analyst(t, () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "Analyst unavailable" }));
     assert.equal(result.isError, true);
