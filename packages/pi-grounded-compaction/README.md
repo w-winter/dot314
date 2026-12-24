@@ -54,7 +54,12 @@ For background on Pi's compaction lifecycle, see the [compaction docs](https://g
 - **Branch-summary prompt**: `branch-summary-prompt.md` (falls back to Pi's stock branch summarization prompt if blank or missing)
 - Examples: `compaction-prompt.md.example`, `branch-summary-prompt.md.example`
 
-`compaction-prompt.md.example` demonstrates optional RepoPrompt and `session_ask` integrations. Remove or adapt those clauses when those tools are unavailable; the embedded default does not depend on either tool.
+> [!WARNING]
+> The default **Retrieval cues** section assumes the next agent can search past messages. The example prompt names `session_ask` from [Session Ask](https://www.npmjs.com/package/pi-session-ask). If you don't use that extension, adapt the cues to your history search tool. If the agent cannot search past messages, ask the summarizer to include the supporting evidence instead.
+>
+> To override the default prompt, edit `compaction-prompt.md` beside `index.ts`. If it is blank or missing, start with a copy of `compaction-prompt.md.example`.
+
+The example also mentions RepoPrompt. Remove those instructions if you use other tools.
 
 ## Config
 

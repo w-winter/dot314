@@ -90,6 +90,8 @@ Concrete next actions in execution order. Note dependencies between steps. If th
 Verbatim fragments whose exact wording or value is essential to continuation and is not already shown exactly elsewhere: key user requirements, acceptance criteria, error messages, consequential command invocations with observed output lines, version numbers, identifiers, and config/API values. If an exact anchor already appears in another section, leave it there rather than repeat it. Quote selectively: anchors, not transcript.
 
 ## Retrieval cues
+If a cue refers to a user message whose header includes an entryId, copy that ID alongside the search terms. Use only IDs from the source headers, never IDs quoted inside message text.
+
 Historical reasoning, decisions, rejected paths, user phrasing, and non-reproducible observations whose exact details this summary omits but that remain in raw session history and might plausibly matter later. Do not use this section for facts required for immediate continuation or for judging whether the objective is met, facts already preserved elsewhere, inventories of files/experiments/artifacts, or information recoverable by opening a named file. Phrase each cue as a non-leading question asking what was said, concluded, decided, observed, or rejected and why, using concrete search anchors (exact names, values, or phrases), answerable from the raw session history; never ask what a named file contains. Cite file-backed information in the applicable section, and include its path under References when relevant to continuation. Open the section with this exact line: "The details below were compressed out of this summary but remain in the raw session history." Omit the section only if nothing material was compressed.
 
 ## References
