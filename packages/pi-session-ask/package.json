@@ -33,8 +33,10 @@
     "copy": [
       { "from": "../../extensions/session-ask/index.ts", "to": "extensions/session-ask/index.ts" },
       { "from": "../../extensions/session-ask/session-code.ts", "to": "extensions/session-ask/session-code.ts" },
+      { "from": "../../extensions/session-ask/retrieval.ts", "to": "extensions/session-ask/retrieval.ts" },
       { "from": "../../extensions/session-ask/pcc-code-mode-bridge.ts", "to": "extensions/session-ask/pcc-code-mode-bridge.ts" },
       { "from": "../../extensions/session-ask/session-transcript.mts", "to": "extensions/session-ask/session-transcript.mts" },
+      { "from": "../../extensions/_shared/grounded-compaction-record.ts", "to": "extensions/_shared/grounded-compaction-record.ts" },
       { "from": "../../extensions/session-ask/config.json.example", "to": "extensions/session-ask/config.json.example" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]

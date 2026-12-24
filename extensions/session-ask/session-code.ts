@@ -8,7 +8,8 @@ const PI_CODEMODE_MEMORY_BYTES = 256 * 1024 * 1024;
 export const sessionCodeTool = {
     name: "session_code",
     description: "Analyze this transcript with JavaScript. Each await tools.read_entries() returns the next page of " +
-        "{index, id, type, timestamp, text}, then []. Each script starts at the beginning. Use text() or return for selected evidence.",
+        "{index, id, type, role, tools, timestamp, leafId, compacted, header, text}, then []. " +
+        "Each script starts at the beginning. Use text() or return for selected evidence.",
     parameters: Type.Object({ code: Type.String({ minLength: 1 }) }),
     constrainedSampling: { type: "grammar", variants: { openai_lark: CODEMODE_SOURCE_GRAMMAR } },
 } satisfies Tool;
@@ -24,9 +25,7 @@ export async function runSessionCode(
             execute() {
                 const page = entries.slice(offset, offset + pageSize);
                 offset += page.length;
-                return page.map(({ index, id, type, timestamp, lines }) => ({
-                    index, id, type, timestamp, text: lines.join("\n"),
-                }));
+                return page.map(({ quotes: _quotes, ...entry }) => entry);
             },
         }],
     });

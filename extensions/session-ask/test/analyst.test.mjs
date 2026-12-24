@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { discoverAndLoadExtensions } from "@earendil-works/pi-coding-agent";
+import { discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-coding-agent";
 
 async function analyst(t, reply, { headerType = "session", signal, history = [] } = {}) {
     const dir = await mkdtemp(join(tmpdir(), "session-ask-"));
@@ -25,14 +25,14 @@ async function analyst(t, reply, { headerType = "session", signal, history = [] 
     const model = { provider: "test", api: "test-only", id: "analyst" };
     const ctx = {
         model,
-        sessionManager: { getSessionFile: () => path },
+        sessionManager: SessionManager.inMemory(dir),
         modelRegistry: {
             find: () => model,
             hasConfiguredAuth: () => true,
             streamSimple: (_model, context, options) => ({ result: () => reply(context.messages, options, context.tools) }),
         },
     };
-    return tool.execute("ask", { question: "What did the user say in entry ba5eba11?" }, signal, undefined, ctx);
+    return tool.execute("ask", { question: "What did the user say in entry ba5eba11?", sessionPath: path }, signal, undefined, ctx);
 }
 
 test("the registered analyst can find a compaction cue by Pi entry ID", async (t) => {

@@ -20,8 +20,9 @@ import {
 } from "../agy-grounded-compaction/transcript.ts";
 import {
     getParentSessionChain,
-    loadSessionAsRenderedEntries,
-    readSessionHeaderFromJsonl,
+    formatEntry,
+    renderTranscript,
+    savedSession,
 } from "../../extensions/session-ask/session-transcript.mts";
 
 export type SessionAskThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -381,17 +382,14 @@ export async function loadSessionLineage(params: {
 
 export async function loadPiSession(sessionPathRaw: string): Promise<LoadedPiSession> {
     const sessionPath = path.resolve(expandHome(sessionPathRaw));
-    const header = readSessionHeaderFromJsonl(sessionPath);
-    if (!header) {
-        throw new Error(`Not a readable Pi session file (expected a JSONL file whose first line is a {"type":"session"} header): ${sessionPath}`);
-    }
-    const entries = await loadSessionAsRenderedEntries(sessionPath);
+    const manager = await savedSession(sessionPath);
+    const entries = renderTranscript(manager, {});
     return {
-        sessionId: header.id,
+        sessionId: manager.getSessionId(),
         sessionPath,
         parentSessions: getParentSessionChain(sessionPath, PI_PARENT_CHAIN_MAX_DEPTH),
         renderedEntryCount: entries.length,
-        transcript: entries.flatMap((entry) => entry.lines).join("\n"),
+        transcript: entries.map(formatEntry).join("\n"),
     };
 }
 

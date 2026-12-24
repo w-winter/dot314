@@ -25,11 +25,16 @@ import { createPccCodeModeToolRegistrar } from "./pcc-code-mode-bridge.ts";
 import {
     expandHomePath,
     getParentSessionChain,
-    loadSessionAsRenderedEntries,
+    formatEntry,
+    renderTranscript,
+    resolveSession,
+    type Scope,
+    type TranscriptSelection,
     readSessionHeaderFromJsonl,
     type RenderedEntry,
 } from "./session-transcript.mts";
 import { runSessionCode, sessionCodeTool } from "./session-code.ts";
+import { readEntry, scopeSchema, selectionFields, sessionReadParams } from "./retrieval.ts";
 
 const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -342,27 +347,31 @@ function parseCommandArgs(input: string): string[] {
     return args;
 }
 
-function parseSessionAskArgs(raw: string): { question: string; sessionPath?: string } {
+function parseSessionAskArgs(raw: string) {
     const parts = parseCommandArgs(raw);
-
     let sessionPath: string | undefined;
+    let scope: Scope = "branch";
     const questionParts: string[] = [];
 
     for (let i = 0; i < parts.length; i += 1) {
-        if (parts[i] === "--path" && i + 1 < parts.length) {
-            sessionPath = parts[i + 1];
-            i += 1;
-            continue;
+        if (parts[i] === "--path") {
+            sessionPath = parts[++i];
+            if (!sessionPath) throw new Error("--path requires a Pi session file");
+        } else if (parts[i] === "--scope") {
+            const value = parts[++i];
+            if (!Check(scopeSchema, value)) throw new Error("--scope must be branch, compacted or all");
+            scope = value;
+        } else {
+            questionParts.push(parts[i]);
         }
-        questionParts.push(parts[i]);
     }
 
-    return { question: questionParts.join(" ").trim(), sessionPath };
+    return { question: questionParts.join(" ").trim(), sessionPath, scope };
 }
 
-type RunSessionAskParams = {
+type RunSessionAskParams = TranscriptSelection & {
     question: string;
-    sessionPath: string;
+    sessionPath?: string;
     ctx: ExtensionContext;
     signal: AbortSignal | undefined;
     config: ExtensionConfig;
@@ -370,11 +379,9 @@ type RunSessionAskParams = {
 
 async function runSessionAsk(params: RunSessionAskParams): Promise<string> {
     const { question, ctx, signal, config } = params;
-    const sessionPath = expandHomePath(params.sessionPath);
-
-    const sessionHeader = readSessionHeaderFromJsonl(sessionPath);
-    if (!sessionHeader) throw new Error(`Not a readable Pi session file: ${sessionPath}`);
-    const sessionId = sessionHeader.id;
+    const { manager, sessionPath } = await resolveSession(ctx.sessionManager, params.sessionPath, signal);
+    const sessionId = manager.getSessionId();
+    const parentSession = manager.getHeader()?.parentSession;
     const agent = loadAgentSpec(config);
     let model = ctx.model;
     let selectedThinkingLevel = agent.thinkingLevel ?? config.thinkingLevel;
@@ -391,12 +398,14 @@ async function runSessionAsk(params: RunSessionAskParams): Promise<string> {
     }
     if (!model) throw new Error("No model available for session-ask");
 
-    const renderedEntries = await loadSessionAsRenderedEntries(sessionPath);
+    const renderedEntries = renderTranscript(manager, params);
 
     const meta = {
         sessionPath,
         sessionId,
-        parentSession: sessionHeader.parentSession ? expandHomePath(sessionHeader.parentSession) : undefined,
+        parentSession,
+        scope: params.scope ?? "branch",
+        leafId: params.leafId ?? manager.getLeafId(),
         entryCount: renderedEntries.length,
         model: `${model.provider}/${model.id}`,
         thinkingLevel: selectedThinkingLevel,
@@ -469,7 +478,7 @@ ${explorationStrategyLines.join("\n")}
         role: "user",
         content: [{
             type: "text",
-            text: `## Question\n${question}\n\n## Session\n- File: ${sessionPath}\n- ID: ${sessionId ?? "(unknown)"}`,
+            text: `## Question\n${question}\n\n## Session\n- File: ${sessionPath ?? "(in memory)"}\n- ID: ${sessionId}\n- Scope: ${meta.scope}`,
         }],
         timestamp: Date.now(),
     };
@@ -512,7 +521,7 @@ ${explorationStrategyLines.join("\n")}
                                 ? Math.max(1, Math.min(50, Math.floor(maxDepthRaw)))
                                 : 50;
 
-                            const parents = getParentSessionChain(sessionPath, maxDepth);
+                            const parents = sessionPath ? getParentSessionChain(sessionPath, maxDepth) : [];
                             const generation = parents.length + 1;
 
                             const lines = [
@@ -552,7 +561,8 @@ ${explorationStrategyLines.join("\n")}
                             for (const e of renderedEntries) {
                                 if (matches.length >= limit) break;
 
-                                const hay = ignoreCase ? e.textForSearch : e.lines.join("\n");
+                                const content = formatEntry(e);
+                                const hay = ignoreCase ? content.toLowerCase() : content;
 
                                 const ok = regex ? regex.test(hay) : hay.includes(needle);
                                 if (!ok) continue;
@@ -565,11 +575,7 @@ ${explorationStrategyLines.join("\n")}
                                 `Matches: ${matches.length}`,
                                 "",
                                 ...matches.map((m) => {
-                                    const preview = m.lines
-                                        .find((l) => l.startsWith("USER:") || l.startsWith("ASSISTANT:") || l.startsWith("TOOL ") || l.startsWith("[compaction]"))
-                                        ?? m.lines[1]
-                                        ?? "";
-                                    return `- ${m.lines[0]} ${truncateLine(preview.trim()).text}`;
+                                    return `- ${m.header} ${truncateLine(m.text).text}`;
                                 }),
                             ];
 
@@ -588,7 +594,7 @@ ${explorationStrategyLines.join("\n")}
                             const startPos = renderedEntries.findIndex((e) => e.index >= startIndex);
                             const slice = startPos >= 0 ? renderedEntries.slice(startPos, startPos + limit) : [];
 
-                            const out = slice.flatMap((e) => e.lines);
+                            const out = slice.map(formatEntry);
                             const text = out.join("\n");
 
                             return { id: tc.id, name: toolName, text, isError: false };
@@ -676,8 +682,7 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
         name: "session_lineage",
         label: "Session Lineage",
         description:
-            "Return the current session's fork lineage (parentSession chain) by reading session headers. " +
-            "Useful for deciding whether to consult a parent session with session_ask.",
+            "List parent and ancestor session paths for session_read or session_ask.",
         parameters: Type.Object({
             sessionPath: Type.Optional(Type.String({ description: "Optional explicit path to a .jsonl session file" })),
             maxDepth: Type.Optional(Type.Integer({ description: "Max parent depth", minimum: 1, maximum: 50 })),
@@ -738,69 +743,53 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
     }, 'await tools.session_lineage({ maxDepth: 50 })');
 
     toolRegistrar.register({
-        name: "session_ask",
-        label: "Session Ask",
-        description:
-            "Ask a question about the current Pi session JSONL file (including pre-compaction history) without loading it into the current context. " +
-            "The tool runs an isolated exploration loop over the session file and returns a concise answer with citations.",
-        parameters: Type.Object({
-            question: Type.String({ description: "Question to answer about the session" }),
-            sessionPath: Type.Optional(Type.String({ description: "Optional explicit path to a .jsonl session file" })),
-        }),
-
-        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-            const question = String((params as any)?.question ?? "").trim();
-            if (!question) {
-                return {
-                    content: [{ type: "text", text: "Error: question is required" }],
-                    details: { error: true },
-                    isError: true,
-                };
-            }
-
-            const sessionPath = (typeof (params as any)?.sessionPath === "string" && (params as any).sessionPath.trim())
-                ? expandHomePath(String((params as any).sessionPath))
-                : ctx.sessionManager.getSessionFile();
-
-            if (!sessionPath) {
-                return {
-                    content: [{ type: "text", text: "Error: no session file available" }],
-                    details: { error: true },
-                    isError: true,
-                };
-            }
-
-            if (!sessionPath.endsWith(".jsonl")) {
-                return {
-                    content: [{ type: "text", text: `Error: invalid sessionPath (expected .jsonl): ${sessionPath}` }],
-                    details: { error: true, sessionPath },
-                    isError: true,
-                };
-            }
-
-            if (!fs.existsSync(sessionPath)) {
-                return {
-                    content: [{ type: "text", text: `Error: session file not found: ${sessionPath}` }],
-                    details: { error: true, sessionPath },
-                    isError: true,
-                };
-            }
-
+        name: "session_read",
+        label: "Session Read",
+        description: "Read a Pi message by entry ID, including pre-compaction history. For unknown IDs or questions spanning messages, use session_ask.",
+        parameters: sessionReadParams,
+        async execute(_id, params, signal, _onUpdate, ctx) {
             try {
-                const text = await runSessionAsk({ question, sessionPath, ctx, signal, config: CONFIG });
+                const { manager, sessionPath } = await resolveSession(ctx.sessionManager, params.sessionPath, signal);
+                const entries = renderTranscript(manager, params, params.entryId);
+                const text = readEntry(entries, params, CONFIG.toolResultMaxChars);
+                return { content: [{ type: "text", text }], details: { sessionPath, entryId: params.entryId } };
+            } catch (error) {
                 return {
-                    content: [{ type: "text", text }],
-                    details: { sessionPath, question },
-                };
-            } catch (e: any) {
-                return {
-                    content: [{ type: "text", text: `Error: ${e?.message ?? String(e)}` }],
-                    details: { error: true, sessionPath, question },
+                    content: [{ type: "text", text: "Error: " + (error instanceof Error ? error.message : String(error)) }],
+                    details: { error: true, entryId: params.entryId },
                     isError: true,
                 };
             }
         },
-    }, 'await tools.session_ask({ question: "..." })');
+    }, 'await tools.session_read({ entryId: "...", sessionPath?, scope?, leafId?, offset?, maxChars? })');
+
+    toolRegistrar.register({
+        name: "session_ask",
+        label: "Session Ask",
+        description: "Delegate a question about Pi session history to an isolated analyst. Returns a cited answer. For a known entry ID, prefer session_read.",
+        parameters: Type.Object({
+            question: Type.String({ description: "Question to answer about the session" }),
+            ...selectionFields,
+        }),
+
+        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+            const question = params.question.trim();
+            try {
+                if (!question) throw new Error("Question is required");
+                const text = await runSessionAsk({ ...params, question, ctx, signal, config: CONFIG });
+                return {
+                    content: [{ type: "text", text }],
+                    details: { sessionPath: params.sessionPath ?? ctx.sessionManager.getSessionFile(), question },
+                };
+            } catch (error) {
+                return {
+                    content: [{ type: "text", text: "Error: " + (error instanceof Error ? error.message : String(error)) }],
+                    details: { error: true, sessionPath: params.sessionPath, question },
+                    isError: true,
+                };
+            }
+        },
+    }, 'await tools.session_ask({ question: "...", sessionPath?, scope?, leafId? })');
 
     pi.on("session_shutdown", () => toolRegistrar.unregister());
 
@@ -812,30 +801,22 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
                 return;
             }
 
-            const parsed = parseSessionAskArgs(args);
+            let parsed;
+            try {
+                parsed = parseSessionAskArgs(args);
+            } catch (error) {
+                ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning");
+                return;
+            }
             if (!parsed.question) {
                 ctx.ui.notify(
-                    "Usage: /session-ask <question> [--path /path/to/session.jsonl]",
+                    "Usage: /session-ask <question> [--path /path/to/session.jsonl] [--scope branch|compacted|all]",
                     "warning",
                 );
                 return;
             }
 
-            const sessionPath = parsed.sessionPath ? expandHomePath(parsed.sessionPath) : ctx.sessionManager.getSessionFile();
-            if (!sessionPath) {
-                ctx.ui.notify("No session file available (sessions may be disabled)", "error");
-                return;
-            }
-
-            if (!sessionPath.endsWith(".jsonl")) {
-                ctx.ui.notify(`Invalid session path (expected .jsonl): ${sessionPath}`, "error");
-                return;
-            }
-
-            if (!fs.existsSync(sessionPath)) {
-                ctx.ui.notify(`Session file not found: ${sessionPath}`, "error");
-                return;
-            }
+            const sessionPath = parsed.sessionPath ?? ctx.sessionManager.getSessionFile();
 
             const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
                 const loader = new BorderedLoader(tui, theme, "Analyzing session…");
@@ -843,8 +824,7 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
 
                 const doWork = async () => {
                     return runSessionAsk({
-                        question: parsed.question,
-                        sessionPath,
+                        ...parsed,
                         ctx,
                         signal: loader.signal,
                         config: CONFIG,
