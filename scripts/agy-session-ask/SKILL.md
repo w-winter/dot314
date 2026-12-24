@@ -47,7 +47,7 @@ node <skill-dir>/cli.ts lineage --pi-session <file.jsonl>
 node <skill-dir>/cli.ts ask --pi-session <file.jsonl> "<question>"
 ```
 
-`ask --pi-session` reads only the named file. A forked Pi session already contains its parent's history up to the fork point. If you need a parent's history after the fork, run `lineage --pi-session` to list parent session files (nearest first) and query the relevant one. `--model` and `--thinking` work as above.
+`ask --pi-session` reads the last recorded branch of the named file, including pre-compaction history and context edits. A forked Pi session already contains its parent's history up to the fork point. If you need a parent's history after the fork, run `lineage --pi-session` to list parent session files (nearest first) and query the relevant one. `--model` and `--thinking` work as above.
 
 ## Handling output
 
