@@ -31,24 +31,21 @@ intercom({ action: "send", to: "<parent-session-id>", message: "Finished the par
 intercom({ action: "ask",  to: "<parent-session-id>", message: "Should I include draft PRs?" })
 ```
 
-Inside a Code Mode `exec` cell, use `tools.intercom` with the same ID. Full IDs identify the parent even when sessions share a display name. Direct Pi tool calls also accept the `@parent` alias through Pi's tool-call hook.
+Both direct Pi calls and `tools.intercom` in Codex Conversion's `exec` accept `@parent` and `@<child-handle>`. The bridge resolves them to full session IDs, so sessions can share a display name.
 
 Use `send` for a status update or `ask` to wait for an answer. Intercom keeps the child session open.
 
-### Automatic final-report fallback
+### Automatic final reports
 
-If a child session reaches `agent_end` and its **last assistant turn** was not immediately replying to a user message and did not itself call `intercom({ action: "send"|"ask", to: "<parent-session-id>", ... })`, `subagent_done`, or `caller_ping`, `subagent-bridge` sends that last assistant text to the parent automatically.
+At the end of a run, the bridge sends the child's final assistant text to its current parent through Intercom. The report comes from the child session. To follow up, use `send` with the child's handle, such as `@idle-worker`, or its full session ID. Use `reply` to answer a pending `ask`.
 
-This is a safety net for cases where a subagent clearly finished but, for some reason or another, did not report back to the orchestrator/parent. The forwarded message is sent under a `... via subagent-bridge` sender name so it does not pretend to be the live child session, and when the child handle is known it appends a short separated footer telling the orchestrator how to reply via that child's normal `@handle` intercom path.
+The bridge skips the report when:
 
-Replying directly to the forwarded intercom message also works for up to 10 minutes while the same child session remains active; `subagent-bridge` keeps that forwarding relay alive briefly so the intercom reply hint is not a dead end.
-
-It is suppressed when:
-- the child is in `auto-exit` mode (`PI_SUBAGENT_AUTO_EXIT=1`)
-- the final assistant turn was immediately preceded by a user message
-- the run was aborted
-- the user took over interactively before the run ended
-- there is no resolved parent binding
+- The final assistant turn already messaged the parent through Intercom or called `subagent_done` or `caller_ping`.
+- The final assistant turn immediately followed a user message or contained no text.
+- The child is in auto-exit mode (`PI_SUBAGENT_AUTO_EXIT=1`).
+- Pi marked the run as aborted or the user took over interactively.
+- The child has no parent binding.
 
 Disable it in `config.json` if you want purely explicit reporting:
 
@@ -69,4 +66,3 @@ Both regenerate on the next successful launch or resume, so deleting them is saf
 
 - Handles are parent-local: stable within one orchestrator session and across its reloads and resumes, not a global namespace. If two different orchestrators later resume the same child, each keeps its own handle for it.
 - A brand-new child may start before the parent writes the child binding. The parent session ID appears in the extension hint on the next run after that binding is written.
-- `pi-intercom` still treats duplicate explicit session names as ambiguous; give the orchestrator a unique name when it matters.

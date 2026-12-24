@@ -88,7 +88,7 @@ test("child guidance addresses the current parent by ID through launch and resum
     await child.emit(beforeStart);
     const hint = sections.subagent_bridge;
     assert.ok(hint.includes(`to: ${JSON.stringify(expectedId)}`), hint);
-    assert.ok(!hint.includes("@parent"), "Code Mode calls need the ID, not a tool_call alias");
+    assert.ok(!hint.includes("@parent"), "the hint gives the parent ID directly");
     assert.ok(!hint.includes("Shared display name"), "parent display names can be ambiguous");
   }
   await checkParent(firstParentId);
@@ -151,7 +151,7 @@ test("resumed sessions keep child handles beside their session file", async (t) 
     input: { action: "send", to: "@worker", message: "Continue" },
   } satisfies ToolCallEvent;
   await resumed.emit(message);
-  assert.equal(message.input.to, "subagent-chat-worker");
+  assert.equal(message.input.to, "worker");
 
   const scout = await createSession(dir, "scout", []);
   await resumed.emit({

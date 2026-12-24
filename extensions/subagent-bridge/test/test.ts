@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { Check } from "typebox/value";
 
 import subagentBridgeExtension, { __test__ } from "../index.ts";
 import {
   CHILD_PARENT_HINT,
   SUBAGENT_BRIDGE_HINT_MARKER,
   allocateHandle,
-  deriveIntercomTarget,
-  getChildLinkPath,
   getParentRegistryPath,
   loadChildLink,
   loadParentRegistry,
@@ -34,6 +34,8 @@ type HarnessState = {
 
 type Harness = {
   state: HarnessState;
+  events: ExtensionAPI["events"];
+  notices: string[];
   emit(eventName: string, event?: any): Promise<unknown>;
 };
 
@@ -83,7 +85,6 @@ function createHarness(options: {
   sessionName?: string;
   toolNames?: string[];
   bridgeConfig?: { autoReportToParentOnAgentEnd: boolean };
-  sendParentReport?: (input: any) => Promise<void> | void;
 }): Harness {
   const handlers = new Map<string, Handler[]>();
   const state: HarnessState = {
@@ -94,11 +95,14 @@ function createHarness(options: {
     toolNames: options.toolNames ?? [],
   };
 
+  const events = createEventBus();
   const pi = {
+    events,
     on(eventName: string, handler: Handler) {
       const registered = handlers.get(eventName) ?? [];
       registered.push(handler);
       handlers.set(eventName, registered);
+      return () => handlers.set(eventName, registered.filter((entry) => entry !== handler));
     },
     getSessionName() {
       return state.sessionName;
@@ -113,10 +117,11 @@ function createHarness(options: {
 
   subagentBridgeExtension(pi, {
     ...(options.bridgeConfig ? { config: options.bridgeConfig } : {}),
-    ...(options.sendParentReport ? { sendParentReport: options.sendParentReport } : {}),
   });
 
+  const notices: string[] = [];
   const ctx = () => ({
+    ui: { notify: (message: string) => notices.push(message) },
     cwd: state.sessionDir,
     model: { id: "claude-sonnet-4" },
     sessionManager: {
@@ -128,6 +133,8 @@ function createHarness(options: {
 
   return {
     state,
+    events,
+    notices,
     async emit(eventName: string, event: any = {}) {
       let result: unknown;
       for (const handler of handlers.get(eventName) ?? []) {
@@ -409,10 +416,10 @@ test("parent intercom calls to @handle rewrite to the child target", async () =>
 
   const result = await harness.emit("tool_call", event);
   assert.equal(result, undefined);
-  assert.equal(event.input.to, "Idle Worker Session");
+  assert.equal(event.input.to, "session-child-handle-intercom");
 });
 
-test("child intercom calls to @parent rewrite to the stored parent target", async () => {
+test("child intercom calls to @parent use the stored session ID", async () => {
   const dir = createTempDir();
   const childFile = writeSessionFile(dir, "child.jsonl", "session-child-ask");
   saveChildLink(childFile, {
@@ -438,7 +445,7 @@ test("child intercom calls to @parent rewrite to the stored parent target", asyn
 
   const result = await harness.emit("tool_call", event);
   assert.equal(result, undefined);
-  assert.equal(event.input.to, "Parent Session");
+  assert.equal(event.input.to, "session-parent-ask");
 });
 
 test("parent @handle calls block when the registered child path is missing", async () => {
@@ -643,31 +650,28 @@ test("parent hint truncates, omits missing children, and appends a +N more suffi
   assert.equal(hint.includes("missing-child"), false);
 });
 
-test("deriveIntercomTarget matches intercom's unnamed-session alias rule", () => {
-  assert.equal(deriveIntercomTarget("session-1234567890", undefined), "subagent-chat-12345678");
-  assert.equal(deriveIntercomTarget("abcdef1234567890", undefined), "subagent-chat-abcdef12");
-  assert.equal(deriveIntercomTarget("session-1234567890", " Named Parent "), "Named Parent");
-});
-
-test("child link fallback derives @parent from the exact stored parent session file", () => {
+test("unnamed sessions with the same short ID prefix can address each other", async () => {
   const dir = createTempDir();
-  const parentFile = writeSessionFile(dir, "parent.jsonl", "session-parent-fallback", { sessionName: "Parent Session" });
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-fallback");
-
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-fallback",
-      target: "",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-      sessionFile: parentFile,
-    },
+  const parentId = "01a2a5b5-99ac-725e-aaaa-aaaaaaaaaaaa";
+  const childId = "01a2a5b5-98c8-725e-bbbb-bbbbbbbbbbbb";
+  const parentFile = writeSessionFile(dir, "parent.jsonl", parentId);
+  const childFile = writeSessionFile(dir, "child.jsonl", childId);
+  const parent = createHarness({ sessionId: parentId, sessionDir: dir, sessionFile: parentFile });
+  const child = createHarness({ sessionId: childId, sessionDir: dir, sessionFile: childFile });
+  await parent.emit("session_start");
+  await child.emit("session_start");
+  await parent.emit("tool_result", {
+    toolName: "subagent",
+    input: { name: "Scout" },
+    details: { status: "started", sessionFile: childFile, name: "Scout" },
+    isError: false,
   });
-
-  const childLinkRaw = JSON.parse(readFileSync(getChildLinkPath(childFile), "utf8")) as ChildLink;
-  assert.equal(childLinkRaw.parent.target, "");
+  const send = { toolName: "intercom", input: { action: "send", to: "@scout", message: "Ready?" } };
+  const ask = { toolName: "intercom", input: { action: "ask", to: "@parent", message: "Next?" } };
+  await parent.emit("tool_call", send);
+  await child.emit("tool_call", ask);
+  assert.equal(send.input.to, childId);
+  assert.equal(ask.input.to, parentId);
 });
 
 test("lastAssistantTurnRepliesToUser detects when the final assistant turn immediately follows a user turn", () => {
@@ -687,815 +691,135 @@ test("lastAssistantTurnRepliesToUser detects when the final assistant turn immed
   );
 });
 
-test("buildParentReportTransportName marks fallback messages as forwarded", () => {
-  assert.equal(__test__.buildParentReportTransportName("Idle Worker"), "Idle Worker via subagent-bridge");
-});
+const parentId = "session-parent";
+const Report = Type.Object({ requestId: Type.String({ minLength: 1 }), to: Type.String(), message: Type.String() });
+const finished = { role: "assistant", content: [{ type: "text", text: "Finished." }], stopReason: "stop" };
+const user = { role: "user", content: [{ type: "text", text: "Summarize your work." }] };
 
-test("buildForwardedReplyMessage preserves parent text and attachments", () => {
-  const message = __test__.buildForwardedReplyMessage(
-    { id: "parent-id", name: "Parent Session" },
-    {
-      id: "reply-id",
-      timestamp: Date.now(),
-      replyTo: "relay-id",
-      content: {
-        text: "Please keep digging.",
-        attachments: [{ type: "snippet", name: "note.ts", content: "const x = 1;", language: "ts" }],
-      },
-    },
-  );
-
-  assert.match(message, /Forwarded reply from Parent Session via subagent-bridge relay:/);
-  assert.match(message, /Please keep digging\./);
-  assert.match(message, /📎 note\.ts/);
-  assert.match(message, /~~~ts/);
-});
-
-test("isRelayReplyFromParent matches stable parent session id and ignores display-name changes", () => {
-  assert.equal(
-    __test__.isRelayReplyFromParent(
-      { id: "parent-id", name: "Renamed Parent" },
-      { id: "reply-id", timestamp: Date.now(), replyTo: "relay-id", content: { text: "Reply" } },
-      "parent-id",
-      "relay-id",
-    ),
-    true,
-  );
-  assert.equal(
-    __test__.isRelayReplyFromParent(
-      { id: "someone-else", name: "Parent Session" },
-      { id: "reply-id", timestamp: Date.now(), replyTo: "relay-id", content: { text: "Reply" } },
-      "parent-id",
-      "relay-id",
-    ),
-    false,
-  );
-  assert.equal(
-    __test__.isRelayReplyFromParent(
-      { id: "parent-id", name: "Parent Session" },
-      { id: "reply-id", timestamp: Date.now(), replyTo: "different-id", content: { text: "Reply" } },
-      "parent-id",
-      "relay-id",
-    ),
-    false,
-  );
-});
-
-test("hasSessionBindingChanged detects when the child process moves to a different session", () => {
-  const state = {
-    currentSessionId: "session-child-a",
-    currentSessionFile: "/tmp/child-a.jsonl",
-  } as any;
-
-  assert.equal(
-    __test__.hasSessionBindingChanged(state, {
-      sessionManager: {
-        getSessionId: () => "session-child-a",
-        getSessionFile: () => "/tmp/child-a.jsonl",
-      },
-    }),
-    false,
-  );
-  assert.equal(
-    __test__.hasSessionBindingChanged(state, {
-      sessionManager: {
-        getSessionId: () => "session-child-b",
-        getSessionFile: () => "/tmp/child-b.jsonl",
-      },
-    }),
-    true,
-  );
-});
-
-test("isRelayBoundToCurrentSession rejects forwarding after the child session changes", () => {
-  const state = {
-    currentSessionId: "session-child-b",
-    currentSessionFile: "/tmp/child-b.jsonl",
-  } as any;
-
-  assert.equal(__test__.isRelayBoundToCurrentSession(state, "session-child-a", "/tmp/child-a.jsonl"), false);
-  assert.equal(__test__.isRelayBoundToCurrentSession(state, "session-child-b", "/tmp/child-b.jsonl"), true);
-});
-
-test("buildParentReportMessage appends a separated direct reply hint when the child handle is known", () => {
+async function reportingChild(autoReportToParentOnAgentEnd = true) {
   const dir = createTempDir();
-  const parentSessionId = "session-parent-report-message";
-  const parentFile = writeSessionFile(dir, "parent.jsonl", parentSessionId, { sessionName: "Parent Session" });
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-report-message");
-
-  saveParentRegistry(
-    getParentRegistryPath(dir, parentSessionId),
-    createRegistry(parentSessionId, "Parent Session", [
-      {
-        handle: "idle-worker",
-        sessionFile: childFile,
-        displayName: "Idle Worker",
-        createdAt: "2026-04-16T00:00:00.000Z",
-        lastAttachedAt: "2026-04-16T00:00:00.000Z",
-      },
-    ]),
-  );
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Idle Worker",
-    parent: {
-      sessionId: parentSessionId,
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-      sessionFile: parentFile,
-    },
+  const parentFile = writeSessionFile(dir, "parent.jsonl", parentId);
+  const childFile = writeSessionFile(dir, "child.jsonl", "session-child");
+  const parent = createHarness({ sessionId: parentId, sessionDir: dir, sessionFile: parentFile, sessionName: "Shared" });
+  await parent.emit("session_start");
+  await parent.emit("tool_result", {
+    type: "tool_result",
+    toolName: "subagent",
+    input: { name: "Idle Worker" },
+    details: { status: "started", sessionFile: childFile, name: "Idle Worker" },
+    isError: false,
   });
 
-  assert.equal(
-    __test__.buildParentReportMessage("Finished the task.", childFile),
-    "Finished the task.\n\n---\nTo reply, message `@idle-worker` over intercom.",
-  );
-});
-
-test("agent_end auto-reports the final assistant text to the parent when the child stayed alive", async () => {
-  const dir = createTempDir();
-  const parentSessionId = "session-parent-auto-report";
-  const parentFile = writeSessionFile(dir, "parent.jsonl", parentSessionId, { sessionName: "Parent Session" });
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-auto-report", { sessionName: "Child Session" });
-  saveParentRegistry(
-    getParentRegistryPath(dir, parentSessionId),
-    createRegistry(parentSessionId, "Parent Session", [
-      {
-        handle: "child-session",
-        sessionFile: childFile,
-        displayName: "Child Session",
-        createdAt: "2026-04-16T00:00:00.000Z",
-        lastAttachedAt: "2026-04-16T00:00:00.000Z",
-      },
-    ]),
-  );
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child Session",
-    parent: {
-      sessionId: parentSessionId,
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-      sessionFile: parentFile,
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-auto-report",
+  const child = createHarness({
+    sessionId: "session-child",
     sessionDir: dir,
     sessionFile: childFile,
-    sessionName: "Child Session",
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
+    sessionName: "Shared",
+    toolNames: ["intercom"],
+    bridgeConfig: { autoReportToParentOnAgentEnd },
   });
-  await harness.emit("session_start");
+  const reports: unknown[] = [];
+  child.events.on("subagent:result-intercom", (data) => reports.push(data));
+  await child.emit("session_start");
+  await child.emit("agent_start");
+  function onlyReport() {
+    assert.equal(reports.length, 1);
+    const [report] = reports;
+    assert.ok(Check(Report, report));
+    return report;
+  }
+  return { ...child, reports, onlyReport };
+}
 
-  await harness.emit("agent_start");
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "Finished the implementation and verified the new tests." }],
-      },
-    ],
+test("automatic reports use the parent's ID and wait for Intercom's matching acknowledgement", async () => {
+  const child = await reportingChild();
+  let complete = false;
+  const sending = child.emit("agent_end", { messages: [finished] }).then(() => { complete = true; });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const report = child.onlyReport();
+  assert.deepEqual(report, {
+    requestId: report.requestId,
+    to: parentId,
+    message: "Finished.\n\n---\nTo reply, message `@idle-worker` over intercom.",
   });
-
-  assert.deepEqual(reports, [
-    {
-      senderName: "Child Session",
-      transportName: "Child Session via subagent-bridge",
-      cwd: dir,
-      model: "claude-sonnet-4",
-      startedAt: reports[0]?.startedAt,
-      to: "Parent Session",
-      parentSessionId: "session-parent-auto-report",
-      message: "Finished the implementation and verified the new tests.\n\n---\nTo reply, message `@child-session` over intercom.",
-      childSessionId: "session-child-auto-report",
-      childSessionFile: childFile,
-    },
-  ]);
-  assert.equal(typeof reports[0]?.startedAt, "number");
+  child.events.emit("subagent:result-intercom-delivery", { requestId: "another-report", delivered: true });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(complete, false);
+  child.events.emit("subagent:result-intercom-delivery", { requestId: report.requestId, delivered: true });
+  await sending;
 });
 
-test("agent_end does not auto-report when the final assistant turn already messages @parent", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-no-duplicate");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-no-duplicate",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
+test("a failed delivery tells the child why the report could not be sent", async () => {
+  const child = await reportingChild();
+  const sending = child.emit("agent_end", { messages: [finished] });
+  child.events.emit("subagent:result-intercom-delivery", {
+    requestId: child.onlyReport().requestId, delivered: false, error: "Parent offline",
   });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-no-duplicate",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [
-          { type: "text", text: "Done." },
-          {
-            type: "toolCall",
-            name: "intercom",
-            arguments: { action: "send", to: "@parent", message: "Done." },
-          },
-        ],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
+  await sending;
+  assert.match(child.notices.join(" "), /Parent offline/);
 });
 
-test("agent_end does not auto-report when intercom arguments are stringified json for @parent", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-stringified-intercom");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-stringified-intercom",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-stringified-intercom",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [
-          { type: "text", text: "Done." },
-          {
-            type: "toolCall",
-            name: "intercom",
-            arguments: JSON.stringify({ action: "send", to: "@parent", message: "Done." }),
-          },
-        ],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
+test("a child without Intercom finishes without waiting for a delivery event", async () => {
+  const child = await reportingChild();
+  child.state.toolNames = [];
+  await child.emit("agent_end", { messages: [finished] });
+  assert.deepEqual(child.reports, []);
+  assert.match(child.notices.join(" "), /intercom/i);
 });
 
-test("agent_end does not auto-report when the final assistant turn intercoms the parent session id", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-parent-id-target");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-id-target",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-parent-id-target",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [
-          { type: "text", text: "Done." },
-          {
-            type: "toolCall",
-            name: "intercom",
-            arguments: { action: "send", to: "session-parent-id-target", message: "Done." },
-          },
-        ],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
+test("session shutdown releases a report still waiting for delivery", async () => {
+  const child = await reportingChild();
+  const sending = child.emit("agent_end", { messages: [finished] });
+  assert.equal(child.reports.length, 1);
+  await child.emit("session_shutdown");
+  await sending;
 });
 
-test("agent_end does not auto-report when the final assistant turn is replying directly to a user", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-user-reply");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-user-reply",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
+function withTool(name: string, args: string | Record<string, string>) {
+  return { ...finished, content: [...finished.content, { type: "toolCall", name, arguments: args }] };
+}
 
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-user-reply",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
+const toParent = { action: "send", to: "@parent", message: "Done." };
+for (const [reason, messages] of [
+  ["a direct message to @parent", [withTool("intercom", toParent)]],
+  ["stringified intercom arguments", [withTool("intercom", JSON.stringify(toParent))]],
+  ["a direct message to the parent's ID", [withTool("intercom", { ...toParent, to: parentId })]],
+  ["a direct reply to the user", [user, finished]],
+  ["subagent_done", [withTool("subagent_done", {})]],
+  ["subagent_done after a user turn", [user, withTool("subagent_done", {})]],
+  ["caller_ping", [withTool("caller_ping", { message: "Need help." })]],
+  ["an aborted run", [{ ...finished, stopReason: "aborted" }]],
+] as const) {
+  test("no automatic report after " + reason, async () => {
+    const child = await reportingChild();
+    await child.emit("agent_end", { messages });
+    assert.deepEqual(child.reports, []);
   });
-  await harness.emit("session_start");
+}
 
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "user",
-        content: [{ type: "text", text: "Can you summarize what changed?" }],
-      },
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "I updated the relay logic and tests." }],
-      },
-    ],
-  });
+test("interactive takeover suppresses only the current run's report", async () => {
+  const child = await reportingChild();
+  await child.emit("input", { source: "interactive" });
+  await child.emit("agent_end", { messages: [finished] });
+  assert.equal(child.reports.length, 0);
 
-  assert.equal(reports.length, 0);
+  await child.emit("input", { source: "interactive" });
+  await child.emit("agent_start");
+  await child.emit("input", { source: "rpc" });
+  const sending = child.emit("agent_end", { messages: [withTool("intercom", { ...toParent, to: "@other-child" })] });
+  child.events.emit("subagent:result-intercom-delivery", { requestId: child.onlyReport().requestId, delivered: true });
+  await sending;
 });
 
-test("agent_end still auto-reports when the final assistant turn intercoms someone else", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-other-target");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-other-target",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-other-target",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [
-          { type: "text", text: "Wrapped up the task." },
-          {
-            type: "toolCall",
-            name: "intercom",
-            arguments: { action: "send", to: "@other-child", message: "FYI" },
-          },
-        ],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 1);
-  assert.equal(reports[0].message, "Wrapped up the task.");
-});
-
-test("agent_end does not auto-report when the final assistant turn calls subagent_done", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-done");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-done",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-done",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "tool_use",
-        content: [
-          { type: "text", text: "All set." },
-          { type: "toolCall", name: "subagent_done", arguments: {} },
-        ],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
-});
-
-test("agent_end does not auto-report when the final assistant turn calls subagent_done after a user turn", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-done-after-user");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-done-after-user",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-done-after-user",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "user",
-        content: [{ type: "text", text: "Please wrap up when you're done" }],
-      },
-      {
-        role: "assistant",
-        stopReason: "tool_use",
-        content: [
-          { type: "text", text: "All set." },
-          { type: "toolCall", name: "subagent_done", arguments: {} },
-        ],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
-});
-
-test("agent_end does not auto-report when the final assistant turn calls caller_ping", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-caller-ping");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-caller-ping",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-caller-ping",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "tool_use",
-        content: [
-          { type: "text", text: "Need help." },
-          { type: "toolCall", name: "caller_ping", arguments: { message: "Need help." } },
-        ],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
-});
-
-test("agent_end does not auto-report after user takeover", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-takeover");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-takeover",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-takeover",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_start");
-  await harness.emit("input", { type: "input", source: "interactive", text: "Need one more tweak" });
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "Finished." }],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
-});
-
-test("agent_end still auto-reports after non-interactive input sources", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-noninteractive-input");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-noninteractive-input",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-noninteractive-input",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_start");
-  await harness.emit("input", { type: "input", source: "rpc", text: "Follow-up automation" });
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "Finished." }],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 1);
-  assert.equal(reports[0].message, "Finished.");
-});
-
-test("interactive input between runs does not suppress the next run's fallback report", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-two-runs");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-two-runs",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-two-runs",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_start");
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "First run done." }],
-      },
-    ],
-  });
-
-  await harness.emit("input", { type: "input", source: "interactive", text: "Do one more thing" });
-
-  await harness.emit("agent_start");
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "Second run done." }],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 2);
-  assert.equal(reports[0].message, "First run done.");
-  assert.equal(reports[1].message, "Second run done.");
-});
-
-test("agent_end does not auto-report aborted runs", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-aborted");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-aborted",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-aborted",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "aborted",
-        content: [{ type: "text", text: "Partial draft." }],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
-});
-
-test("agent_end does not auto-report when auto-exit mode is enabled", async () => {
+test("auto-exit disables automatic reporting", async () => {
   process.env.PI_SUBAGENT_AUTO_EXIT = "1";
-
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-auto-exit");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-auto-exit",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-auto-exit",
-    sessionDir: dir,
-    sessionFile: childFile,
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "Finished." }],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
+  const child = await reportingChild();
+  await child.emit("agent_end", { messages: [finished] });
+  assert.deepEqual(child.reports, []);
 });
 
-test("agent_end respects config opt-out", async () => {
-  const dir = createTempDir();
-  const childFile = writeSessionFile(dir, "child.jsonl", "session-child-config-opt-out");
-  saveChildLink(childFile, {
-    version: 1,
-    childSessionFile: childFile,
-    displayName: "Child",
-    parent: {
-      sessionId: "session-parent-config-opt-out",
-      target: "Parent Session",
-      attachedAt: "2026-04-16T00:00:00.000Z",
-    },
-  });
-
-  const reports: any[] = [];
-  const harness = createHarness({
-    sessionId: "session-child-config-opt-out",
-    sessionDir: dir,
-    sessionFile: childFile,
-    bridgeConfig: { autoReportToParentOnAgentEnd: false },
-    sendParentReport: async (input) => {
-      reports.push(input);
-    },
-  });
-  await harness.emit("session_start");
-
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [
-      {
-        role: "assistant",
-        stopReason: "stop",
-        content: [{ type: "text", text: "Finished." }],
-      },
-    ],
-  });
-
-  assert.equal(reports.length, 0);
+test("automatic reporting respects config opt-out", async () => {
+  const child = await reportingChild(false);
+  await child.emit("agent_end", { messages: [finished] });
+  assert.deepEqual(child.reports, []);
 });

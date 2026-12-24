@@ -1,20 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
-import type { IntercomClient } from "../pi-intercom/broker/client.ts";
-import type { Attachment as IntercomAttachment, Message as IntercomMessage, SessionInfo } from "../pi-intercom/types.ts";
+import { isToolCallEventType, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { Check } from "typebox/value";
 
 import { loadConfig, type SubagentBridgeConfig } from "./config.ts";
 import {
   buildHint,
   deleteChildLink,
-  deriveIntercomTarget,
   getParentRegistryPath,
   loadChildLink,
   loadParentRegistry,
-  deriveSessionIntercomTarget,
+  readSessionHeader,
   saveChildLink,
   saveParentRegistry,
   allocateHandle,
@@ -27,14 +26,9 @@ import {
 interface RuntimeState {
   currentSessionId?: string;
   currentSessionFile?: string;
-  currentSessionDir?: string;
-  currentCwd?: string;
-  currentModel: string;
-  sessionStartedAt?: number;
   registryPath?: string;
   registry: ParentRegistry | null;
   pendingResumeRollbacks: Map<string, PreviousChildLinkSnapshot>;
-  relayDisconnectors: Set<() => Promise<void>>;
   agentStarted: boolean;
   userTookOver: boolean;
 }
@@ -50,11 +44,11 @@ interface SubagentLaunchDetails {
   name?: string;
 }
 
-interface SubagentResumeDetails {
-  status?: string;
-  sessionPath?: string;
-  name?: string;
-}
+const ResumedSession = Type.Object({
+  status: Type.Literal("started"),
+  sessionPath: Type.String(),
+  name: Type.Optional(Type.String()),
+});
 
 interface SubagentResumeInput extends Record<string, unknown> {
   sessionPath: string;
@@ -82,39 +76,8 @@ interface AssistantTurn {
   stopReason?: unknown;
 }
 
-interface AutoReportDecision {
-  finalMessage: string;
-  parentTarget: string;
-}
-
-interface ParentReportInput {
-  senderName: string;
-  transportName: string;
-  cwd: string;
-  model: string;
-  startedAt: number;
-  to: string;
-  parentSessionId?: string;
-  message: string;
-  childSessionId?: string;
-  childSessionFile?: string;
-}
-
-interface BridgeOverrides {
-  config?: SubagentBridgeConfig;
-  sendParentReport?: (input: ParentReportInput) => Promise<void>;
-}
-
 const DEFAULT_RESUME_NAME = "Resume";
 const DEFAULT_DISPLAY_NAME = "subagent";
-const RELAY_REPLY_WINDOW_MS = 10 * 60 * 1000;
-
-function isCustomToolCall<TInput extends Record<string, unknown>>(
-  toolName: string,
-  event: { toolName: string; input: Record<string, unknown>; toolCallId: string },
-): event is { toolName: string; input: TInput; toolCallId: string } {
-  return event.toolName === toolName;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -122,72 +85,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function createRuntimeState(): RuntimeState {
   return {
-    currentModel: "unknown",
     registry: null,
     pendingResumeRollbacks: new Map(),
-    relayDisconnectors: new Set(),
     agentStarted: false,
     userTookOver: false,
   };
 }
 
-async function disconnectRelayClients(state: RuntimeState): Promise<void> {
-  const disconnectors = [...state.relayDisconnectors];
-  state.relayDisconnectors.clear();
-  await Promise.all(disconnectors.map((disconnect) => disconnect().catch(() => {
-    // Ignore relay cleanup failures during shutdown
-  })));
-}
-
 function resetRuntimeState(state: RuntimeState): void {
   state.currentSessionId = undefined;
   state.currentSessionFile = undefined;
-  state.currentSessionDir = undefined;
-  state.currentCwd = undefined;
-  state.currentModel = "unknown";
-  state.sessionStartedAt = undefined;
   state.registryPath = undefined;
   state.registry = null;
   state.pendingResumeRollbacks.clear();
-  state.relayDisconnectors.clear();
   state.agentStarted = false;
   state.userTookOver = false;
-}
-
-function hasSessionBindingChanged(
-  state: RuntimeState,
-  ctx: {
-    sessionManager: { getSessionId(): string; getSessionFile?(): string | undefined };
-  },
-): boolean {
-  const nextSessionId = ctx.sessionManager.getSessionId();
-  const nextSessionFile = ctx.sessionManager.getSessionFile?.() ?? process.env.PI_SUBAGENT_SESSION ?? undefined;
-
-  if (!state.currentSessionId && !state.currentSessionFile) {
-    return false;
-  }
-
-  return state.currentSessionId !== nextSessionId || state.currentSessionFile !== nextSessionFile;
 }
 
 function refreshRuntimeState(
   state: RuntimeState,
   ctx: {
-    cwd?: string;
-    model?: { id?: string };
     sessionManager: { getSessionId(): string; getSessionDir(): string; getSessionFile?(): string | undefined };
   },
 ): void {
   state.currentSessionId = ctx.sessionManager.getSessionId();
-  state.currentSessionDir = ctx.sessionManager.getSessionDir();
   state.currentSessionFile = ctx.sessionManager.getSessionFile?.() ?? process.env.PI_SUBAGENT_SESSION ?? undefined;
-  state.currentCwd = ctx.cwd ?? state.currentCwd ?? state.currentSessionDir;
-  if (typeof ctx.model?.id === "string" && ctx.model.id.trim()) {
-    state.currentModel = ctx.model.id;
-  }
-  state.sessionStartedAt ??= Date.now();
   state.registryPath = getParentRegistryPath(
-    state.currentSessionFile ? dirname(state.currentSessionFile) : state.currentSessionDir,
+    state.currentSessionFile ? dirname(state.currentSessionFile) : ctx.sessionManager.getSessionDir(),
     state.currentSessionId,
   );
 
@@ -197,7 +121,7 @@ function refreshRuntimeState(
 
 function getCurrentSessionTarget(pi: ExtensionAPI, state: RuntimeState): string | undefined {
   if (!state.currentSessionId) return undefined;
-  return deriveIntercomTarget(state.currentSessionId, pi.getSessionName());
+  return pi.getSessionName()?.trim() || state.currentSessionId;
 }
 
 function ensureRegistry(pi: ExtensionAPI, state: RuntimeState): ParentRegistry | null {
@@ -318,30 +242,6 @@ function resolveCurrentChildSessionFile(state: RuntimeState): string | undefined
   return state.currentSessionFile ?? process.env.PI_SUBAGENT_SESSION ?? undefined;
 }
 
-function resolveParentTargetForChild(childSessionFile: string): { target?: string; reason?: string } {
-  const childLink = loadChildLink(childSessionFile);
-  if (!childLink) {
-    return { reason: 'subagent-bridge: @parent is unavailable because this session has no parent binding' };
-  }
-
-  const target = childLink.parent.target.trim();
-  if (target) {
-    return { target };
-  }
-
-  const parentSessionFile = childLink.parent.sessionFile;
-  if (!parentSessionFile) {
-    return { reason: 'subagent-bridge: @parent is unavailable because the stored parent binding is incomplete' };
-  }
-
-  const derivedTarget = deriveSessionIntercomTarget(parentSessionFile);
-  if (!derivedTarget) {
-    return { reason: 'subagent-bridge: @parent is unavailable because the stored parent session metadata is unreadable' };
-  }
-
-  return { target: derivedTarget };
-}
-
 function resolveChildTargetForHandle(state: RuntimeState, handle: string): { target?: string; reason?: string } {
   const registryEntry = findRegistryEntryByHandle(state, handle);
   if (!registryEntry) return {};
@@ -352,7 +252,7 @@ function resolveChildTargetForHandle(state: RuntimeState, handle: string): { tar
     };
   }
 
-  const target = deriveSessionIntercomTarget(registryEntry.sessionFile);
+  const target = readSessionHeader(registryEntry.sessionFile)?.id;
   if (!target) {
     return {
       reason: `subagent-bridge: handle "${registryEntry.handle}" does not resolve to a readable child session target`,
@@ -473,10 +373,10 @@ function parseToolArguments(rawValue: unknown): Record<string, unknown> | null {
 function finalAssistantTurnReportedToParent(
   message: AssistantTurn,
   parentTarget: string,
-  parentSessionId?: string,
+  parentSessionId: string,
 ): boolean {
   const normalizedParentTarget = parentTarget.trim().toLowerCase();
-  const normalizedParentSessionId = parentSessionId?.trim().toLowerCase();
+  const normalizedParentSessionId = parentSessionId.trim().toLowerCase();
 
   return getAssistantToolCalls(message).some((toolCall) => {
     if (toolCall.name === "subagent_done" || toolCall.name === "caller_ping") {
@@ -501,7 +401,7 @@ function finalAssistantTurnReportedToParent(
     const normalizedTarget = rawTarget.toLowerCase();
     return normalizedTarget === "@parent"
       || normalizedTarget === normalizedParentTarget
-      || (normalizedParentSessionId !== undefined && normalizedTarget === normalizedParentSessionId);
+      || normalizedTarget === normalizedParentSessionId;
   });
 }
 
@@ -509,11 +409,11 @@ function shouldAutoReportOnAgentEnd(params: {
   autoReportEnabled: boolean;
   autoExit: boolean;
   userTookOver: boolean;
-  parentTarget?: string;
-  parentSessionId?: string;
+  parentTarget: string;
+  parentSessionId: string;
   messages: unknown[] | undefined;
-}): AutoReportDecision | null {
-  if (!params.autoReportEnabled || params.autoExit || params.userTookOver || !params.parentTarget) {
+}): string | null {
+  if (!params.autoReportEnabled || params.autoExit || params.userTookOver) {
     return null;
   }
 
@@ -530,35 +430,20 @@ function shouldAutoReportOnAgentEnd(params: {
     return null;
   }
 
-  const finalMessage = extractAssistantTextContent(lastAssistantTurn);
-  if (!finalMessage) {
-    return null;
-  }
-
-  return {
-    finalMessage,
-    parentTarget: params.parentTarget,
-  };
+  return extractAssistantTextContent(lastAssistantTurn);
 }
 
-function findParentLocalHandleForChild(childSessionFile: string | undefined): string | null {
-  if (!childSessionFile) {
-    return null;
-  }
-
-  const childLink = loadChildLink(childSessionFile);
-  if (!childLink?.parent.sessionFile) {
-    return null;
-  }
+function findParentLocalHandleForChild(childLink: ChildLink): string | null {
+  if (!childLink.parent.sessionFile) return null;
 
   const parentRegistry = loadParentRegistry(
     getParentRegistryPath(dirname(childLink.parent.sessionFile), childLink.parent.sessionId),
   );
-  return parentRegistry?.entries.find((entry) => entry.sessionFile === childSessionFile)?.handle ?? null;
+  return parentRegistry?.entries.find((entry) => entry.sessionFile === childLink.childSessionFile)?.handle ?? null;
 }
 
-function buildParentReportMessage(finalMessage: string, childSessionFile: string | undefined): string {
-  const handle = findParentLocalHandleForChild(childSessionFile);
+function buildParentReportMessage(finalMessage: string, link: ChildLink): string {
+  const handle = findParentLocalHandleForChild(link);
   if (!handle) {
     return finalMessage;
   }
@@ -566,163 +451,36 @@ function buildParentReportMessage(finalMessage: string, childSessionFile: string
   return `${finalMessage}\n\n---\nTo reply, message \`@${handle}\` over intercom.`;
 }
 
-function buildParentReportTransportName(senderName: string): string {
-  return `${senderName} via subagent-bridge`;
-}
-
-function formatRelayedReplyAttachment(attachment: IntercomAttachment): string {
-  return attachment.language
-    ? `\n\n---\n📎 ${attachment.name}\n~~~${attachment.language}\n${attachment.content}\n~~~`
-    : `\n\n---\n📎 ${attachment.name}\n${attachment.content}`;
-}
-
-function buildForwardedReplyMessage(from: SessionInfo, message: IntercomMessage): string {
-  const sender = from.name?.trim() || from.id;
-  const attachmentText = message.content.attachments?.map(formatRelayedReplyAttachment).join("") ?? "";
-  return `Forwarded reply from ${sender} via subagent-bridge relay:\n\n${message.content.text}${attachmentText}`;
-}
-
-function isRelayReplyFromParent(
-  from: SessionInfo,
-  message: IntercomMessage,
-  parentSessionId: string,
-  relayMessageId: string,
-): boolean {
-  return message.replyTo === relayMessageId && from.id === parentSessionId;
-}
-
-function isRelayBoundToCurrentSession(
-  state: RuntimeState,
-  childSessionId: string | undefined,
-  childSessionFile: string | undefined,
-): boolean {
-  return state.currentSessionId === childSessionId && state.currentSessionFile === childSessionFile;
-}
-
-function startRelayReplyForwarder(params: {
-  pi: ExtensionAPI;
-  state: RuntimeState;
-  client: IntercomClient;
-  parentSessionId: string;
-  relayMessageId: string;
-  childSessionId?: string;
-  childSessionFile?: string;
-}): void {
-  let disconnected = false;
-
-  const disconnect = async () => {
-    if (disconnected) {
-      return;
-    }
-    disconnected = true;
-    clearTimeout(timeout);
-    params.client.off("message", onMessage);
-    params.client.off("disconnected", onDisconnected);
-    params.state.relayDisconnectors.delete(disconnect);
-    await params.client.disconnect().catch(() => {
-      // Ignore relay disconnect cleanup failures
-    });
-  };
-
-  const onMessage = (from: SessionInfo, message: IntercomMessage) => {
-    if (!isRelayReplyFromParent(from, message, params.parentSessionId, params.relayMessageId)) {
-      return;
-    }
-    if (!isRelayBoundToCurrentSession(params.state, params.childSessionId, params.childSessionFile)) {
-      void disconnect();
-      return;
-    }
-
-    params.pi.sendUserMessage(buildForwardedReplyMessage(from, message), { deliverAs: "followUp" });
-  };
-
-  const onDisconnected = () => {
-    void disconnect();
-  };
-
-  const timeout = setTimeout(() => {
-    void disconnect();
-  }, RELAY_REPLY_WINDOW_MS);
-
-  params.client.on("message", onMessage);
-  params.client.on("disconnected", onDisconnected);
-  params.state.relayDisconnectors.add(disconnect);
-}
-
-async function defaultSendParentReport(pi: ExtensionAPI, state: RuntimeState, input: ParentReportInput): Promise<void> {
-  const [{ IntercomClient }, { spawnBrokerIfNeeded }] = await Promise.all([
-    import("../pi-intercom/broker/client.ts"),
-    import("../pi-intercom/broker/spawn.ts"),
-  ]);
-
-  await spawnBrokerIfNeeded();
-
-  const client = new IntercomClient();
-  client.on("error", () => {
-    // Ignore passive transport errors here; delivery success is checked explicitly below
-  });
-
-  await client.connect({
-    name: input.transportName,
-    cwd: input.cwd,
-    model: input.model,
-    pid: process.pid,
-    startedAt: input.startedAt,
-    lastActivity: Date.now(),
-  });
-
-  const result = await client.send(input.to, { text: input.message });
-  if (!result.delivered) {
-    await client.disconnect().catch(() => {
-      // Ignore disconnect cleanup failures after failed delivery
-    });
-    throw new Error(result.reason ?? "Failed to deliver parent report");
+async function sendParentReport(pi: ExtensionAPI, to: string, message: string): Promise<string | undefined> {
+  if (!pi.getAllTools().some((tool) => tool.name === "intercom")) {
+    return "Intercom is not loaded";
   }
 
-  if (!input.parentSessionId) {
-    await client.disconnect().catch(() => {
-      // Ignore disconnect cleanup failures when parent identity is unavailable
-    });
-    return;
-  }
-
-  startRelayReplyForwarder({
-    pi,
-    state,
-    client,
-    parentSessionId: input.parentSessionId,
-    relayMessageId: result.id,
-    childSessionId: input.childSessionId,
-    childSessionFile: input.childSessionFile,
+  const requestId = randomUUID();
+  const delivery = Promise.withResolvers<string | undefined>();
+  const unsubscribe = pi.events.on("subagent:result-intercom-delivery", (data) => {
+    if (!isRecord(data) || data.requestId !== requestId) return;
+    delivery.resolve(data.delivered === true ? undefined : String(data.error));
   });
+  const stop = pi.on("session_shutdown", () => delivery.resolve(undefined));
+  try {
+    pi.events.emit("subagent:result-intercom", { requestId, to, message });
+    return await delivery.promise;
+  } finally {
+    unsubscribe();
+    stop();
+  }
 }
 
-export const __test__ = {
-  findLastAssistantTurn,
-  extractAssistantTextContent,
-  finalAssistantTurnReportedToParent,
-  shouldAutoReportOnAgentEnd,
-  lastAssistantTurnRepliesToUser,
-  findParentLocalHandleForChild,
-  buildParentReportMessage,
-  buildParentReportTransportName,
-  buildForwardedReplyMessage,
-  isRelayReplyFromParent,
-  hasSessionBindingChanged,
-  isRelayBoundToCurrentSession,
-};
+export const __test__ = { lastAssistantTurnRepliesToUser };
 
-export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: BridgeOverrides = {}) {
+export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: { config?: SubagentBridgeConfig } = {}) {
   const state = createRuntimeState();
   const config = overrides.config ?? loadConfig();
-  const sendParentReport = overrides.sendParentReport ?? ((input) => defaultSendParentReport(pi, state, input));
   const autoExit = process.env.PI_SUBAGENT_AUTO_EXIT === "1";
 
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", (_event, ctx) => {
     try {
-      if (hasSessionBindingChanged(state, ctx)) {
-        await disconnectRelayClients(state);
-      }
       refreshRuntimeState(state, ctx);
       syncOwnedChildLinks(pi, state);
     } catch {
@@ -739,10 +497,6 @@ export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: Bri
     }
   });
 
-  pi.on("model_select", (event) => {
-    state.currentModel = event.model.id;
-  });
-
   pi.on("agent_start", () => {
     state.agentStarted = true;
     state.userTookOver = false;
@@ -755,52 +509,33 @@ export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: Bri
     state.userTookOver = true;
   });
 
-  pi.on("agent_end", async (event) => {
+  pi.on("agent_end", async (event, ctx) => {
     try {
       const childSessionFile = resolveCurrentChildSessionFile(state);
-      const resolvedParent = childSessionFile ? resolveParentTargetForChild(childSessionFile) : {};
-      const childLink = childSessionFile ? loadChildLink(childSessionFile) : null;
+      if (!childSessionFile) return;
+      const link = loadChildLink(childSessionFile);
+      if (!link) return;
+
       const report = shouldAutoReportOnAgentEnd({
         autoReportEnabled: config.autoReportToParentOnAgentEnd,
         autoExit,
         userTookOver: state.userTookOver,
-        parentTarget: resolvedParent.target,
-        parentSessionId: childLink?.parent.sessionId,
+        parentTarget: link.parent.target,
+        parentSessionId: link.parent.sessionId,
         messages: event.messages,
       });
-      if (!report) {
-        return;
-      }
+      if (!report) return;
 
-      const senderName = getCurrentSessionTarget(pi, state);
-      if (!senderName) {
-        return;
-      }
-
-      await sendParentReport({
-        senderName,
-        transportName: buildParentReportTransportName(senderName),
-        cwd: state.currentCwd ?? state.currentSessionDir ?? process.cwd(),
-        model: state.currentModel,
-        startedAt: state.sessionStartedAt ?? Date.now(),
-        to: report.parentTarget,
-        parentSessionId: childLink?.parent.sessionId,
-        message: buildParentReportMessage(report.finalMessage, childSessionFile),
-        childSessionId: state.currentSessionId,
-        childSessionFile,
-      });
-    } catch {
-      // Passive bridge failures must never break child session completion
+      const message = buildParentReportMessage(report, link);
+      const error = await sendParentReport(pi, link.parent.sessionId, message);
+      if (error) ctx.ui.notify(`Could not send parent report: ${error}`, "warning");
     } finally {
       state.agentStarted = false;
       state.userTookOver = false;
     }
   });
 
-  pi.on("session_shutdown", async () => {
-    await disconnectRelayClients(state);
-    resetRuntimeState(state);
-  });
+  pi.on("session_shutdown", () => resetRuntimeState(state));
 
   pi.on("before_agent_start", (event) => {
     const allToolNames = new Set(pi.getAllTools().map((tool) => tool.name));
@@ -822,7 +557,7 @@ export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: Bri
   });
 
   pi.on("tool_call", (event) => {
-    if (isCustomToolCall<SubagentResumeInput>("subagent_resume", event)) {
+    if (isToolCallEventType<"subagent_resume", SubagentResumeInput>("subagent_resume", event)) {
       const requestedPath = typeof event.input.sessionPath === "string" ? event.input.sessionPath.trim() : "";
       const registryEntry = requestedPath && !looksLikeSessionPath(requestedPath)
         ? findRegistryEntryByHandle(state, requestedPath)
@@ -862,7 +597,7 @@ export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: Bri
       return;
     }
 
-    if (!isCustomToolCall<IntercomInput>("intercom", event)) return;
+    if (!isToolCallEventType<"intercom", IntercomInput>("intercom", event)) return;
     if (event.input.action !== "send" && event.input.action !== "ask") return;
     if (typeof event.input.to !== "string") return;
 
@@ -876,15 +611,15 @@ export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: Bri
         };
       }
 
-      const resolved = resolveParentTargetForChild(childSessionFile);
-      if (!resolved.target) {
+      const link = loadChildLink(childSessionFile);
+      if (!link) {
         return {
           block: true,
-          reason: resolved.reason ?? 'subagent-bridge: @parent is unavailable',
+          reason: 'subagent-bridge: @parent is unavailable because this session has no parent binding',
         };
       }
 
-      event.input.to = resolved.target;
+      event.input.to = link.parent.sessionId;
       return;
     }
 
@@ -929,10 +664,8 @@ export default function subagentBridgeExtension(pi: ExtensionAPI, overrides: Bri
     const pending = state.pendingResumeRollbacks.get(event.toolCallId);
 
     try {
-      const details = event.details as SubagentResumeDetails | undefined;
-      const isStarted = !event.isError && details?.status === "started" && typeof details.sessionPath === "string";
-
-      if (!isStarted) {
+      const details = event.details;
+      if (event.isError || !Check(ResumedSession, details)) {
         if (!pending) return;
 
         if (pending.previous) {

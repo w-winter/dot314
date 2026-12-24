@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 
 const HANDLE_MAX_LENGTH = 40;
 const DEFAULT_HANDLE = "subagent";
-const DEFAULT_UNNAMED_SESSION_ALIAS_PREFIX = "subagent-chat";
 const DEFAULT_PARENT_HINT_MAX_LENGTH = 200;
 
 export const SUBAGENT_BRIDGE_HINT_MARKER = "# Subagent bridge (extension hint)";
@@ -269,14 +268,6 @@ export function deleteChildLink(childSessionFile: string): void {
   }
 }
 
-export function deriveIntercomTarget(sessionId: string, sessionName: string | undefined): string {
-  const trimmed = sessionName?.trim();
-  if (trimmed) return trimmed;
-
-  const normalizedSessionId = sessionId.startsWith("session-") ? sessionId.slice("session-".length) : sessionId;
-  return `${DEFAULT_UNNAMED_SESSION_ALIAS_PREFIX}-${normalizedSessionId.slice(0, 8)}`;
-}
-
 export function allocateHandle(displayName: string, existingHandles: Iterable<string>): string {
   const collisions = new Set(Array.from(existingHandles, (handle) => handle.trim().toLowerCase()));
   const base = fitHandleBase(normalizeHandleBase(displayName), HANDLE_MAX_LENGTH);
@@ -301,12 +292,6 @@ export function looksLikeSessionPath(value: string): boolean {
     trimmed.startsWith("~") ||
     trimmed.endsWith(".jsonl")
   );
-}
-
-export function deriveSessionIntercomTarget(sessionFile: string): string | undefined {
-  const header = readSessionHeader(sessionFile);
-  if (!header?.id) return undefined;
-  return deriveIntercomTarget(header.id, readLatestSessionName(sessionFile));
 }
 
 export function buildHint(inputs: HintInputs): string | undefined {
@@ -341,16 +326,4 @@ export function readSessionHeader(sessionFile: string): SessionHeaderInfo | null
   }
 
   return null;
-}
-
-export function readLatestSessionName(sessionFile: string): string | undefined {
-  const entries = parseJsonlLines(sessionFile);
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index];
-    if (!isRecord(entry) || entry.type !== "session_info") continue;
-    if (typeof entry.name !== "string") return undefined;
-    return entry.name.trim() || undefined;
-  }
-
-  return undefined;
 }

@@ -24,9 +24,10 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createRpcHarness } from "./lib/rpc-harness.mjs";
 
-const INTERCOM_PATH = process.env.PI_INTERCOM_PATH ?? join(homedir(), ".pi/agent/extensions/pi-intercom");
+const INTERCOM_PATH = process.env.PI_INTERCOM_PATH ?? join(getAgentDir(), "npm/node_modules/pi-intercom");
 const INTERCOM_PRESENT = existsSync(join(INTERCOM_PATH, "index.ts"));
 const BRIDGE_CONFIG = join(homedir(), ".pi/agent/claude-bridge.json");
 const MODEL = "pi-claude/claude-haiku-4-5";
@@ -68,7 +69,7 @@ function cliSend(to, text) {
 	return new Promise((resolve, reject) => {
 		execFile(
 			process.execPath,
-			["--import", "tsx", join(INTERCOM_PATH, "cli.ts"), "send", "--to", to, "--text", text, "--name", "d2-side-cli", "--json"],
+			[join(INTERCOM_PATH, "cli.mjs"), "send", "--to", to, "--text", text, "--name", "d2-side-cli", "--json"],
 			{ env, cwd: INTERCOM_PATH, timeout: 20_000 },
 			(error, stdout, stderr) => error ? reject(new Error(`cli send failed: ${error.message}\n${stderr}`)) : resolve(stdout),
 		);
