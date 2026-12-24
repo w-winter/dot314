@@ -31,7 +31,7 @@ For background on Pi's compaction lifecycle, see the [compaction docs](https://g
 - Examples: `compaction-prompt.md.example`, `branch-summary-prompt.md.example`
 
 > [!WARNING]
-> The default **Retrieval cues** section assumes the next agent can search past messages. The example prompt names `session_ask` from [Session Ask](https://www.npmjs.com/package/pi-session-ask). If you don't use that extension, adapt the cues to your history search tool. If the agent cannot search past messages, ask the summarizer to include the supporting evidence instead.
+> The default **Retrieval cues** section assumes the next agent can search past messages. The example prompt names `session_read` and `session_ask` from [Session Ask](https://www.npmjs.com/package/pi-session-ask). If you don't use that extension, adapt the cues to your history search tool. If the agent cannot search past messages, ask the summarizer to include the supporting evidence instead.
 >
 > To override the default prompt, edit `compaction-prompt.md` beside `index.ts`. If it is blank or missing, start with a copy of `compaction-prompt.md.example`.
 
@@ -86,14 +86,6 @@ The initial hidden reminder points to the `<grounded-required-reading>` block in
 
 Run `/reading-gate-off` to suspend enforcement until the next compaction or branch summary. Set either configuration option to `false` to disable enforcement for that summary type across sessions. Extensions that rewrite provider payloads or run later context filters can change what reaches the model. Load the reading check after context-filtering extensions.
 
-### Earlier user messages for the summarizer
-
-Starting with the second compaction, the summarizer can check the previous summary against your earlier messages. `summarizerPriorUserMessageTokens` sets the estimated token budget for this reference section. The default is `24000`. Set it to `null` to turn it off.
-
-The extension considers every earlier user message on the active branch that Pi has already summarized, even if it did not fit in the last summary. Messages in the current span and messages omitted by context edits are excluded. For edited messages, the extension uses the replacement text. Saved excerpts and labeled descriptions apply only to the same revision.
-
-The extension selects messages newest first and skips any that do not fit. The summarizer sees them in conversation order, once per compaction. For a split turn, they go to the history request or, if there is no history request, to the request summarizing the beginning of the turn. The separate `verbatimUserMessageTokens` setting controls which messages the next agent receives.
-
 ### Retaining user messages
 
 [Codex](https://github.com/openai/codex) keeps recent user messages next to its compaction summary: up to 20,000 tokens beside a plaintext summary and 64,000 beside OpenAI's encrypted one. Set `verbatimUserMessageTokens` to a positive whole number to append earlier user messages to this extension's summaries in the same way. The number is an estimated token budget for the appended section, and it shrinks when the model that continues the session lacks room. The default, `null`, turns retention off.
@@ -105,6 +97,14 @@ Messages of at least `verbatimUserMessageFlagChars` characters (default `8000`) 
 [skill-templates](../skill-templates/README.md) records which parts of expanded skills and prompt templates contain user text. For messages with this metadata, retention keeps the first selected expansion in conversation order in full. Later selected expansions from the same source with identical instructions retain their user-text lines and metadata. Every invocation keeps its marked task text and raw arguments within the retention budget. Different instructions remain separate. Selection accounts for the space saved by deduplication and checks that a full copy remains present on each compaction.
 
 Each shortened message's full text is saved, readable only by you, to `<sessionDir>/<sessionId>.verbatim/<contentHash>.txt`, and the summary gives that path. Copy these files with the session when moving it to another machine.
+
+### Earlier user messages for the summarizer
+
+Starting with the second compaction, the summarizer can check the previous summary against your earlier user messages. `summarizerPriorUserMessageTokens` sets the estimated token budget for this reference section, with a default of `24000` (`null` disables it).
+
+The extension considers every earlier user message on the active branch that Pi has already summarized, even if it did not fit in the last summary. Messages in the current span and messages omitted by context edits are excluded, while edited messages use their replacement text. Saved excerpts and labeled descriptions created under `verbatimUserMessageTokens` are reused only when the message's text has not changed.
+
+Selection runs newest first and skips messages that do not fit. The summarizer sees the selected messages in conversation order, once per compaction. For a split turn, they go to the history request or, if there is no history request, to the request summarizing the beginning of the turn. The `verbatimUserMessageTokens` budget remains separate and controls only what the next agent receives.
 
 ### `includeFilesTouched`
 
@@ -156,7 +156,7 @@ For consistent behavior across model providers, preset `thinkingLevel` values ra
 }
 ```
 
-Compaction measures each request before sending it. The estimate includes the prompt contract, previous summary, earlier user messages, focus text, files-touched manifest and serialized conversation. If a request exceeds the selected model's capacity, the extension sends the whole compaction to `largeContextPreset`. When Pi splits an oversized turn, the same model summarizes both the earlier history and the beginning of the turn.
+Compaction measures each request before sending it, counting the prompt contract, previous summary, earlier user messages, focus text, files-touched manifest, and serialized conversation. If a request exceeds the selected model's capacity, the extension sends the whole compaction to `largeContextPreset`. When Pi splits an oversized turn, the same model summarizes both the earlier history and the beginning of the turn.
 
 This measures the summarization request, not the session. A long session usually produces a smaller request because compaction summarizes only the span being replaced. A configured `toolResultChars` limit can reduce it further, so a session larger than the summarizer's context window may still compact without rerouting.
 
