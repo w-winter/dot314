@@ -17,6 +17,7 @@
     "extensions": ["extensions/grounded-compaction/index.ts"]
   },
   "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
     "@earendil-works/pi-ai": ">=1.1.0",
     "@earendil-works/pi-coding-agent": ">=1.5.0",
     "typebox": "^1.3.7"
