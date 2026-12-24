@@ -1,6 +1,6 @@
 {
   "name": "pi-grounded-compaction",
-  "version": "0.3.11",
+  "version": "0.4.0",
   "description": "Customizable compaction and branch summaries for Pi with model presets, custom prompts, file-activity tracking, earlier user-message retention, and optional required reading",
   "keywords": ["pi-package", "pi", "pi-coding-agent", "compaction", "summarization"],
   "license": "MIT",

@@ -1,6 +1,6 @@
 {
   "name": "pi-session-ask",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "description": "Read messages from pre-compaction, parent-fork, or other Pi sessions by entry ID, or query them via an isolated analyst with verified citations",
   "keywords": ["pi-package", "pi", "pi-coding-agent", "session", "compaction"],
   "license": "MIT",
