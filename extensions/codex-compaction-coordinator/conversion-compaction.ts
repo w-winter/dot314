@@ -14,6 +14,10 @@ import {
 type ProviderConfig = { compaction: { method: "pi" | "v2" | "both" } };
 type Preparation = (event: SessionBeforeCompactEvent, ctx: ExtensionContext) => Promise<SessionBeforeCompactResult | void>;
 
+export function isCanonicalCodexModel(model: { provider: string; api: string } | undefined): boolean {
+    return model?.provider === "openai-codex" && model.api === "openai-codex-responses";
+}
+
 export interface ConversionCompaction {
     /** Cancels aborted attempts and method changes before summarization. */
     prepare: Preparation;
@@ -50,7 +54,7 @@ export function loadConversionCompaction(pi: ExtensionAPI, ctx: ExtensionContext
         hasPortableNativeCompactionSummary(entry: CompactionEntry): boolean;
     } = requireProvider("./adapter/compaction/types.js");
     const preparation: {
-        registerCompactionPreparation(api: ExtensionAPI, handler: Preparation): {
+        registerCompactionPreparation(api: ExtensionAPI, handler: Preparation, options?: { afterPolicies: boolean }): {
             prepare: Preparation; dispose(): void;
         };
     } = requireProvider("./compaction.js");
@@ -75,6 +79,17 @@ export function loadConversionCompaction(pi: ExtensionAPI, ctx: ExtensionContext
             if (context.hasUI) context.ui.notify(error instanceof Error ? error.message : String(error), "error");
             return { cancel: true };
         }
+    });
+
+    // A wrapped Codex transport can request a second Pi summary. Share the same result with both hooks.
+    pi.events.emit("codex-compaction-coordinator:share-grounded", (compact: Preparation): Preparation => {
+        const shared = preparation.registerCompactionPreparation(pi, async (event, context) => {
+            if (isCanonicalCodexModel(context.model)) return compact(event, context);
+        }, { afterPolicies: true });
+        pi.on("session_shutdown", shared.dispose);
+        return (event, context) => isCanonicalCodexModel(context.model)
+            ? shared.prepare(event, context)
+            : compact(event, context);
     });
 
     return {

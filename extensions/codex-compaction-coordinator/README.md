@@ -15,7 +15,7 @@ Aside: the other compaction-related extension in this repo, [`model-aware-compac
 
 For Codex models, the compaction method selected in `/openai-codex context` determines which extension writes the summary:
 
-- **Pi summary** uses grounded-compaction, including its model presets, prompt, file tracking, and user-message retention.
+- **Pi summary** uses grounded-compaction, including its model presets, prompt, file tracking, user-message retention, and required reading. The coordinator shares that result with pi-codex-provider so it can reuse the summary even when another extension handles account rotation.
 - **Codex V2** and **Both** use pi-codex-provider when its native compaction is active.
 
 After changing the compaction method, run `/reload`. The coordinator reads the provider's effective global and trusted project settings at session start and cancels compaction if the saved method changes before reloading.

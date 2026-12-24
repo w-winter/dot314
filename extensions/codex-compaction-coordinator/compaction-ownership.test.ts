@@ -75,7 +75,10 @@ function checkpoint(summary = "[OpenAI native compaction checkpoint]"): Compacti
     };
 }
 
-async function harness(method: Method, order: "grounded-first" | "native-first", trusted = true) {
+async function harness(
+    method: Method, order: "grounded-first" | "native-first",
+    { trusted = true, wrappedLite = false }: { trusted?: boolean; wrappedLite?: boolean } = {},
+) {
     const hooks = new Map<string, Hook[]>();
     const notices: string[] = [];
     const calls: string[] = [];
@@ -127,7 +130,9 @@ async function harness(method: Method, order: "grounded-first" | "native-first",
         const prepared = await prepareExtensionCompaction(pi, event, context);
         if (prepared?.cancel || prepared?.compaction) return prepared;
         const latest = event.branchEntries.at(-1);
-        if (method === "pi" && !(latest?.type === "compaction" && latest.summary === "[OpenAI native compaction checkpoint]")) return;
+        const opaque = latest?.type === "compaction" && latest.summary === "[OpenAI native compaction checkpoint]";
+        // On wrapped Responses Lite connections the provider writes a Pi summary unless it receives one.
+        if (method === "pi" && !wrappedLite && !opaque) return;
         calls.push("native");
         return { compaction: { summary: "native", firstKeptEntryId: "kept", tokensBefore: 1 } };
     };
@@ -166,6 +171,13 @@ describe("compaction method ownership", () => {
             });
         }
 
+        it(`reuses the grounded summary on wrapped Responses Lite connections (${order})`, async () => {
+            saveConfig("pi");
+            const h = await harness("pi", order, { wrappedLite: true });
+            assert.equal((await h.compact())?.compaction?.summary, "grounded");
+            assert.deepEqual(h.calls, ["grounded"]);
+        });
+
         it(`converts an opaque checkpoint once, then uses grounded with ${order}`, async () => {
             saveConfig("pi");
             const h = await harness("pi", order);
@@ -195,9 +207,9 @@ describe("compaction method ownership", () => {
         saveConfig("v2");
         mkdirSync(join(directory, ".pi"));
         saveConfig("pi", join(directory, ".pi", "pi-codex-provider.json"));
-        const trusted = await harness("pi", "native-first", true);
+        const trusted = await harness("pi", "native-first");
         assert.equal((await trusted.compact())?.compaction?.summary, "grounded");
-        const untrusted = await harness("v2", "native-first", false);
+        const untrusted = await harness("v2", "native-first", { trusted: false });
         assert.equal((await untrusted.compact())?.compaction?.summary, "native");
     });
 

@@ -11,7 +11,7 @@ The compaction and `/tree` features work without the coordinator. Coordinator in
 
 Files-touched tracking covers supported tools run inside pi-codex-conversion Code and Notebook `exec` calls, calls completed through `wait`, and literal `rp-cli`/`rpce-cli` shell commands. Live nested tracking requires pi-codex-conversion 3.0.30 or newer. When file evidence is missing, the manifest lists only the confirmed operations. See [Files Touched coverage](../../packages/pi-files-touched/README.md#what-it-tracks) for supported commands and limits.
 
-> ⚠ **May conflict with other compaction extensions**: this extension hooks `session_before_compact` and returns a custom compaction result.  Any other extension that does the same is incompatible.  Having both active creates a race condition where the last handler to respond wins.  Enable only one.
+> To use grounded-compaction with Pi Codex Provider, load `codex-compaction-coordinator`, select **Pi summary** in `/openai-codex context`, and run `/reload`. The coordinator shares the grounded summary with the provider. Disable other extensions that generate competing summaries: Pi keeps only the last result.
 
 ## Why
 

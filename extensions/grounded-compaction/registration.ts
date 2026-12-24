@@ -9,10 +9,15 @@ import {
     type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
-import { Check } from "typebox/value";
+import { Assert, Check } from "typebox/value";
 
 const CODEX_COMPACTION_COORDINATION_EVENT = "codex-compaction-coordinator:coordination-query";
+const SHARE_COMPACTION_EVENT = "codex-compaction-coordinator:share-grounded";
 const PREVIOUS_SUMMARY_EVENT = "grounded-compaction:previous-summary-query";
+
+type CompactionHandler = (event: SessionBeforeCompactEvent, ctx: ExtensionContext) => Promise<SessionBeforeCompactResult | void>;
+const CompactionHandlerSchema = Type.Unsafe<CompactionHandler>(Type.Function([Type.Unknown(), Type.Unknown()], Type.Unknown()));
+const CompactionWrapperSchema = Type.Function([CompactionHandlerSchema], Type.Unknown());
 
 /**
  * Another extension's answer for a previous compaction entry: `unavailable` keeps the stored summary,
@@ -138,7 +143,7 @@ export function registerGroundedCompactionHandlers<
     pi: ExtensionAPI,
     handlers: GroundedCompactionHandlers<CompactionResult, BranchSummaryResult>,
 ): void {
-    pi.on("session_before_compact", async (event, ctx) => {
+    const compact: CompactionHandler = async (event, ctx) => {
         if (event.signal.aborted) return { cancel: true };
         const coordination = queryGroundedCompactionDelegation(pi, event, ctx);
         if (coordination.status === "available") {
@@ -156,7 +161,17 @@ export function registerGroundedCompactionHandlers<
             (request) => queryReadablePreviousSummary(pi, request),
             (model) => SettingsManager.inMemory(pi.getSettings()).getCompactionReserveTokens(model),
         );
-    });
+    };
 
+    // The coordinator offers a shared handler at session_start, after all extension factories have run.
+    let prepare = compact;
+    const unsubscribe = pi.events.on(SHARE_COMPACTION_EVENT, (wrap) => {
+        Assert(CompactionWrapperSchema, wrap);
+        const shared = wrap(compact);
+        Assert(CompactionHandlerSchema, shared);
+        prepare = shared;
+    });
+    pi.on("session_shutdown", unsubscribe);
+    pi.on("session_before_compact", (event, ctx) => prepare(event, ctx));
     pi.on("session_before_tree", async (event, ctx) => handlers.runBranchSummary(event, ctx));
 }

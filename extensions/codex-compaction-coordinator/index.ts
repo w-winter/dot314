@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext, SessionBeforeCompactEvent } from "
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 
-import { loadConversionCompaction, type ConversionCompaction } from "./conversion-compaction.ts";
+import { isCanonicalCodexModel, loadConversionCompaction, type ConversionCompaction } from "./conversion-compaction.ts";
 import { registerCodexCompactionPortability } from "./portability.ts";
 import { registerCodexCompactionPrewarm } from "./prewarm.ts";
 import { registerPortableSummaryEntryRenderer } from "./portable-summary-renderer.ts";
@@ -54,10 +54,6 @@ function isModelIdentity(value: unknown): value is ModelIdentity {
         && typeof value.provider === "string"
         && typeof value.api === "string"
         && typeof value.id === "string";
-}
-
-function isCanonicalCodexModel(model: ModelIdentity): boolean {
-    return model.provider === "openai-codex" && model.api === "openai-codex-responses";
 }
 
 function isMutableCoordinationQuery(value: unknown): value is MutableCoordinationQuery {
