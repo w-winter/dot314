@@ -1,89 +1,67 @@
-# Session Ask & Session Lineage
+# Session Ask
 
-A Pi extension that lets the agent or user ask questions about a Pi session JSONL file without loading that history into the current model context.
+Read messages from pre-compaction, parent-fork, or other Pi sessions by entry ID with `session_read`, or delegate broader questions to an isolated analyst with `session_ask`. Use `session_lineage` to list paths to parent and ancestor sessions from session headers.
 
-By default, the analyst reads the **current Pi session**, including pre-compaction entries. To ask about another session, pass the path to a JSONL file written by Pi. Run `/session` in Pi to find that path.
+Session Ask reads Pi session files regardless of which provider or model answered in them (Codex, Claude, Antigravity, or others). Run `/session` in Pi to find the current file path. Requires Pi 1.0 or later.
 
-`--path` and `sessionPath` support `~` and `~/...` (expanded to `$HOME`).
+## Usage
 
-Requires Pi 1.0 or later. The analyst runs in isolation and uses Pi's model registry.
+### Agent tools
 
-## Usage (defaults to current session)
+- `session_read` returns one message by exact Pi entry ID, with no model call. For a citation like `[#123] entryId=ba5eba11`, pass `ba5eba11` as `entryId` (`#123` is the rendered transcript position). Excerpts default to 4,000 characters and are capped by `toolResultMaxChars` (default 45,000). For longer messages, pass the returned `nextOffset` as `offset` or raise `maxChars`.
+- `session_ask` runs an isolated analyst over the selected session and returns a conclusion, supporting quotes, and uncertainties. Session Ask verifies every quote against the cited entry ID, role, and source text before returning it. Use `session_read` when you want to verify a consequential interpretation directly against the original record.
+- `session_lineage` walks `parentSession` headers (up to `maxDepth`, default `50`) and returns ancestor paths, nearest parent first.
+
+```ts
+session_read({ entryId: "ba5eba11" })
+session_ask({ question: "Which proposal did we approve, and why?" })
+session_lineage({ maxDepth: 2 })
+session_read({ sessionPath: "/path/to/parent.jsonl", entryId: "ba5eba11" })
+```
+
+When the agent invokes these tools directly, the results return in that turn.
+
+### Session selection and scope
+
+`session_read` and `session_ask` accept `sessionPath`, `scope`, and `leafId`. Both default to the live session's active branch. When you pass a `sessionPath` (paths accept `~` and `~/...`), the reader follows the branch ending at that file's last recorded entry. Each branch reflects its own context edits, including omissions and replacements.
+
+- `branch` (default): the full selected branch, marking entries replaced by a compaction summary as `compacted`.
+- `compacted`: only the pre-compaction history on the selected branch (empty before the first compaction).
+- `all`: includes alternative branches, intended for explicit cross-branch requests. Each distinct revision carries a representative `leafId`. Pass that `leafId` with `scope: "all"` when an entry differs across branches.
 
 ### Slash command
 
-```text
-/session-ask <question>                                # current session
-/session-ask <question> --path /path/to/session.jsonl  # any session file (e.g. find the path in /resume -> Ctrl+P)
-```
-
-If you run the `/session-ask ...` slash command yourself, the output is shown to you but filtered from the agent's ongoing context; copy/paste the relevant parts into a normal message if you want the agent to incorporate it in follow-ups
-
-### LLM tools (agent-invocable)
-
-If the extension is enabled, the agent can invoke:
-
-```ts
-// Check whether this session is a fork (and get parent session path(s))
-session_lineage({ maxDepth: 50 })  // authoritative: do not guess
-
-// Ask about current session (default)
-session_ask({ question: "What did we decide about X?" })
-
-// Ask about a parent/other session
-session_ask({ question: "...", sessionPath: "/path/to/session.jsonl" })
-```
-
-If the agent invokes the `session_ask(...)` tool, they see the tool output in that turn and can use it immediately.
+From the Pi editor, run `/session-ask <question> [--path <file>] [--scope branch|compacted|all]`. The answer is displayed to you and filtered out of the agent's ongoing context, so paste any relevant parts into a message if you want the agent to use them in follow-ups.
 
 ## Code and Notebook modes
 
-[pi-codex-conversion](https://github.com/IgorWarzocha/howaboua-pi-stuff/tree/main/packages/pi-codex-conversion) exposes both session tools inside `exec` when Code or Notebook Mode is active:
+When [pi-codex-conversion](https://github.com/IgorWarzocha/howaboua-agent-stuff/tree/main/pi/extensions/codex-conversion) is active in Code or Notebook mode, all three tools are also exposed inside `exec`:
 
 ```javascript
-const lineage = await tools.session_lineage({ maxDepth: 50 });
+const message = await tools.session_read({ entryId: "ba5eba11", maxChars: 600 });
+const lineage = await tools.session_lineage({ maxDepth: 2 });
 const answer = await tools.session_ask({ question: "What did we decide about X?" });
 ```
 
-`pi-codex-conversion` is optional. Both tools remain available as ordinary top-level Pi tools.
+`pi-codex-conversion` is optional. All three tools remain available as ordinary Pi tools.
 
-## Fork-awareness
+## Fork awareness
 
-If a session was created by forking (`/branch`, handoff flows, etc.), Pi records `parentSession` in the session header.
-
-When `injectForkHintSystemPrompt` is enabled (default), the extension injects a token-minimal fork note into the agent's system prompt. This is useful if:
-- your work often spans multiple forks and you want the model to reliably discover relevant prior context
-- you want the model to be nudged toward calling `session_lineage` → `session_ask` rather than guessing
-
-You may want to disable it otherwise.
+When a session is created by forking (`/branch`, handoff flows, and similar), Pi records `parentSession` in the session header. With `injectForkHintSystemPrompt` enabled (the default), Session Ask adds a minimal fork-lineage note to the system prompt so the agent knows ancestor sessions exist and calls `session_lineage` before `session_read` or `session_ask` instead of guessing.
 
 ## How it works
 
-The extension:
-1. Determines the session file (default: current session via `ctx.sessionManager.getSessionFile()`)
-2. Labels each rendered entry with its `[#123]` index and Pi entry ID when available. Include the ID in your question to locate a message referenced by a compaction summary.
-3. Gives the isolated analyst tools to inspect session metadata, search the transcript and read entries by index. The analyst can also use `session_code` to filter or compare entries with JavaScript in Pi's Code Mode sandbox. Scripts can only read the selected transcript.
-4. Returns the analyst's answer and citations.
+The analyst explores the transcript through search, exact entry reads, chronological windows, and JavaScript scripts inside Pi's Code Mode sandbox (`@earendil-works/pi-codemode`), where scripts can read only the selected transcript. Search covers complete tool arguments (including Code Mode scripts) and recorded tool-result text, returning the newest matches first with match-centered excerpts, role and tool filters, and cursor pagination.
 
-Search and scripts can inspect the full text Pi recorded for tool results. `maxReadEntries` sets the page size for scripts and the maximum number of entries per read. `toolResultMaxChars` limits how much text each tool returns to the analyst.
+The analyst treats compaction and branch summaries as secondary accounts. For checkpoints created by [grounded-compaction](../grounded-compaction/README.md), it reads the summary body alongside the IDs of retained user messages (with excerpt and reference labels) so it can inspect original entries directly by ID.
+
+The `session_ask` tool result reports the analyst's token usage and estimated cost in `usage`. On success, `details` includes the structured answer, verified evidence, uncertainties, model, turn count, and duration.
 
 ## Configuration
 
-Create `config.json` next to `index.ts` (see `config.json.example`).
+Create `config.json` next to `index.ts` (see `config.json.example`):
 
-Relevant fork-lineage option:
-- `injectForkHintSystemPrompt`: inject a minimal fork note into the system prompt so the agent is nudged to use `session_lineage`
-
-Customizing the subagent:
-
-1) Set `sessionAskModels` and `thinkingLevel` in `config.json`. Session Ask selects the first model with configured authentication from the list, then considers the agent model and finally the current model. It uses the selected model's `thinkingLevel` if specified, otherwise the agent file's level or the default in `config.json`. Pi handles authentication and sends the request.
-
-2) Point at an agent definition in `~/.pi/agent/agents/` (recommended if you want to tune prompts without touching the ts file):
-- `agentName`: loads `~/.pi/agent/agents/<agentName>.md`
-- `agentPath`: absolute path, or relative to `~/.pi/agent/agents/`
-
-Agent files can optionally include frontmatter keys like:
-- `model: <provider>:<id>` (e.g. `openai-codex:gpt-5.1-codex-mini`)
-- `thinking level: medium`
-
-If the agent file is missing/unreadable, the extension falls back to a built-in default system prompt.
+- `injectForkHintSystemPrompt` (default `true`): inject the fork-lineage hint into the system prompt when a `parentSession` header is present.
+- `sessionAskModels` and `thinkingLevel` (default `medium`): Session Ask checks `sessionAskModels` in order, then the agent file's `model`, and selects the first registered model with configured authentication (or the current session model if none qualifies). For reasoning effort, it uses `thinkingLevel` on the selected `sessionAskModels` entry, then `thinking` in the agent file, then `thinkingLevel` in `config.json`. Pi handles authentication and sends each request through its model registry.
+- `agentName` (default `session-ask-analyst`) or `agentPath`: loads a prompt file from `~/.pi/agent/agents/<agentName>.md` (or the given path, absolute or relative to `~/.pi/agent/agents/`). Frontmatter accepts `model` (`provider/id` or `provider:id`, e.g. `openai-codex/gpt-5.4-mini`) and `thinking` (or `thinking level`, e.g. `medium`, `high`, `max`). If the file is missing or unreadable, Session Ask falls back to a built-in prompt.
+- `maxTurns` (default `18`), `maxSearchResults` (default `40`), `maxReadEntries` (default `80`, per window or script page), `toolResultMaxChars` (default `45000`, caps analyst tool results and `session_read` excerpts), and `toolCallConcurrency` (default `6`).
