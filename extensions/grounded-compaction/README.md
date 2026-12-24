@@ -128,13 +128,9 @@ In both enabled modes the manifest is a recall aid for the writer. File operatio
 
 ### `toolResultChars`
 
-Controls how much text from each tool result the summarizer sees. `null` or omission passes the full text through. A positive integer keeps that many characters from the start of each result and appends a note saying how many were dropped. Either way only text is included; images and other non-text tool output are not.
+Set `toolResultChars` to a positive integer to keep at most that many characters from the start of each tool result. The summarizer sees only text, with a note showing how many characters were omitted. With the default `null`, the extension starts with the full text. The extension can shorten long results further to fit the summarizer's context window.
 
-Pi's own compaction keeps 2000 characters of each tool result, which holds summarization cost down and stays workable on models of any context size. Setting `toolResultChars` to `2000` matches that; `null` opts out of it. Keeping more text gives the summarizer better recall of what tools actually returned, at the cost of a larger, more expensive request that is likelier to need `largeContextPreset` (below).
-
-That cost is usually worth paying when the substance of a session lives in tool output rather than in the conversation around it: reading long files, working through test failures, inspecting query results or logs. Two thousand characters is often just the head of a file or the first frames of a stack trace, so a summary built from it can record which files were examined while losing what they contained. When the files-touched manifest is enabled, the summarizer sees every recorded path either way, but only the tool text shows what the files contained.
-
-A limit earns its keep in the opposite case: sessions dominated by bulky, low-signal output such as long directory listings, verbose build logs, or repeated large fetches. There the extra text mostly buys request size, and a cap keeps compaction affordable on a smaller default model.
+Use `null` when you need the summarizer to see details near the end of files, stack traces or query results. Set `2000` to match Pi's usual limit and reduce the cost of summarizing verbose build logs or directory listings.
 
 This setting applies to ordinary compaction and portable summaries created through codex-compaction-coordinator. For portable summaries, it is applied before chunking. Completed portable summaries are reused after a setting change; an unfinished checkpoint restarts if the change alters its input text.
 
@@ -156,9 +152,11 @@ For consistent behavior across model providers, preset `thinkingLevel` values ra
 }
 ```
 
-Compaction measures each request before sending it, counting the prompt contract, previous summary, earlier user messages, focus text, files-touched manifest, and serialized conversation. If a request exceeds the selected model's capacity, the extension sends the whole compaction to `largeContextPreset`. When Pi splits an oversized turn, the same model summarizes both the earlier history and the beginning of the turn.
+The extension estimates each request separately, including the instructions, previous summary, earlier user messages, files-touched manifest and conversation. It budgets one token per three UTF-8 bytes for model IDs starting with `gpt-` and one per two bytes for other models. Actual counts depend on the tokenizer and any instructions that the provider adds.
 
-This measures the summarization request, not the session. A long session usually produces a smaller request because compaction summarizes only the span being replaced. A configured `toolResultChars` limit can reduce it further, so a session larger than the summarizer's context window may still compact without rerouting.
+If a request exceeds the default model's budget, the extension tries the configured `largeContextPreset` before shortening tool results. The same model summarizes both parts of a split turn.
+
+If the selected model still needs a smaller prompt, the extension shortens long tool results only in the oversized request. This works even if you have no larger preset or you select a model explicitly.
 
 `"current"` uses the session's active model and thinking level. An explicit `--preset <name>` or `-p <name>` always overrides `defaultPreset` and never reroutes to `largeContextPreset`. Preset lookup for directives is deterministic: exact match → case-insensitive → prefix → normalized substring.
 
@@ -218,7 +216,9 @@ W  src/bar.ts
 
 **Compaction**: if the configured default preset or an explicit `-p` preset cannot be resolved or authenticated, compaction falls back to the session model.
 
-Rerouting to `largeContextPreset` happens only when a request is too large for the model that would otherwise run it. Past that point there is nothing left to fall back to, so compaction is cancelled with a warning rather than handed back to Pi's stock summarizer if `largeContextPreset` is unset, cannot be resolved or authenticated, names a model whose context window is not larger, or still cannot fit the request. A summarization failure after rerouting also cancels.
+If the provider rejects a prompt as too long, the extension retries that request once on the same model with about half as much tool output. In interactive mode, Pi shows the adjusted limit. If the prompt can't shrink or still overflows, compaction stops with a `context-overflow` diagnostic. The session keeps the original messages and tool results.
+
+When the extension switches to `largeContextPreset`, the model must be available, authenticated and have a larger context window than the default model. A failed check or summary request cancels compaction.
 
 Compaction is also cancelled, with a diagnostic, for any of these:
 

@@ -203,8 +203,9 @@ export function stripGroundedCompactionManifestTail(text?: string): string | und
 export function serializePreparedMessages(
     messages: PreparedMessages,
     toolResultChars: number | null = null,
+    reducedLimit: number | null = null,
 ): string {
-    return serializeConversationForCompaction(convertToLlm(messages), toolResultChars);
+    return serializeConversationForCompaction(convertToLlm(messages), toolResultChars, reducedLimit);
 }
 
 function extractPromptStyleSection(promptContract: string): string | undefined {

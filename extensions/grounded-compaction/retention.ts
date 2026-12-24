@@ -494,13 +494,13 @@ export interface RetentionSpan {
 }
 
 export function serializeRetentionSpan(
-    span: readonly SpanRecord[], sources: RetentionSources, toolResultChars: number | null,
+    span: readonly SpanRecord[], sources: RetentionSources, toolResultChars: number | null, reducedLimit: number | null = null,
 ): RetentionSpan {
     const inSpan = sourcesInSpan(sources, span);
     const offered = new Map([...inSpan].filter(([id]) => sources.offerable.has(id)));
     const text = span.map(({ sourceEntry, message }) => {
         const source = inSpan.get(sourceEntry.id);
-        if (!source) return serializeConversationForCompaction(convertToLlm([message]), toolResultChars);
+        if (!source) return serializeConversationForCompaction(convertToLlm([message]), toolResultChars, reducedLimit);
         const editable = offered.has(source.entryId);
         const header = `[User entryId=${JSON.stringify(source.entryId)}${editable ? "; retention-editable" : ""}]`;
         const content = editable

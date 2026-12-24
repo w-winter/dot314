@@ -13,14 +13,14 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { buildSessionProjection, prepareBranchEntries } from "@earendil-works/pi-coding-agent";
 
-import { estimateInputTokens } from "../_shared/compaction-serialization.ts";
+import { estimateInputTokens, moveBeforeSplitSurrogate } from "../_shared/compaction-serialization.ts";
 import { collectFilesTouched, registerFilesTouchedTracking } from "../_shared/files-touched-core.ts";
 import type { GroundedRetentionRecord } from "../_shared/grounded-compaction-record.ts";
 import { appendRequiredReading, requiredReadingRecord, RequiredReadingError, type RequiredReadingRecord } from "./required-reading.ts";
 import { registerReadingGate } from "./reading-gate.ts";
 import {
     assertCompactionOwner, captureRetentionSnapshot, prepareRetentionSources, publishSelectedSidecars,
-    readPreparedSummaryBody, RetentionError, selectPriorUserMessages, selectRetainedSupplement, serializeRetentionSpan,
+    readPreparedSummaryBody, RetentionError, selectPriorUserMessages, selectRetainedSupplement,
     remainingContinuationTokens,
     type ContinuationTarget, type RetentionSnapshot, type RetentionSources,
 } from "./retention.ts";
@@ -47,7 +47,6 @@ import {
     buildSummaryUserPrompt,
     loadBranchSummaryPromptContract,
     loadCompactionPromptContract,
-    serializePreparedMessages,
     stripGroundedCompactionManifestTail,
     type FilesTouchedLedger,
 } from "./prompts.ts";
@@ -62,6 +61,8 @@ import { registerGroundedCompactionHandlers } from "./registration.ts";
 import {
     CompactionAbortedError,
     IncompleteSummaryError,
+    SummaryCapacityError,
+    estimateRequestTokens,
     executePortableSummaryRequestResult,
     executePreflightedSummaryBatch,
     isAbortError,
@@ -218,17 +219,6 @@ function resolvePortableModelLimits(model: Model<Api>): { contextWindow: number;
     return { contextWindow: model.contextWindow, maxOutputTokens };
 }
 
-function moveBeforeSplitSurrogate(sourceText: string, startOffset: number, endOffset: number): number {
-    if (endOffset <= startOffset || endOffset >= sourceText.length) return endOffset;
-    const previousCodeUnit = sourceText.charCodeAt(endOffset - 1);
-    const nextCodeUnit = sourceText.charCodeAt(endOffset);
-    const splitsSurrogatePair = previousCodeUnit >= 0xD800
-        && previousCodeUnit <= 0xDBFF
-        && nextCodeUnit >= 0xDC00
-        && nextCodeUnit <= 0xDFFF;
-    return splitsSurrogatePair ? endOffset - 1 : endOffset;
-}
-
 function selectPortableChunkEndOffset(
     sourceText: string,
     startOffset: number,
@@ -363,7 +353,7 @@ export async function openGroundedPortableSummarizerSession(
                 previousSummary,
                 filesTouchedLedger: ledger,
             });
-            const fixedPromptTokens = estimateInputTokens(`${DEFAULT_SYSTEM_PROMPT}\n\n${buildPrompt("")}`);
+            const fixedPromptTokens = estimateInputTokens(`${DEFAULT_SYSTEM_PROMPT}\n\n${buildPrompt("")}`, summarizer.model.id);
             const maxSourceCharacters = (
                 contextWindow - maxOutputTokens - fixedPromptTokens
             ) * PORTABLE_SOURCE_CHARACTERS_PER_TOKEN;
@@ -383,12 +373,7 @@ export async function openGroundedPortableSummarizerSession(
             const userPrompt = buildPrompt(summaryRequest.sourceText.slice(summaryRequest.startOffset, endOffset));
             const result = await executePortableSummaryRequestResult(
                 {
-                    request: {
-                        mode: "history",
-                        systemPrompt: DEFAULT_SYSTEM_PROMPT,
-                        userPrompt,
-                        estimatedInputTokens: estimateInputTokens(`${DEFAULT_SYSTEM_PROMPT}\n\n${userPrompt}`),
-                    },
+                    request: { systemPrompt: DEFAULT_SYSTEM_PROMPT, userPrompt },
                     summarizer,
                     provider,
                     maxOutputTokens,
@@ -497,19 +482,21 @@ export async function runGroundedBranchSummaryAugmentation(
         const contract = instructions?.customInstructions ?? "Summarize the abandoned branch with Goal, Constraints & Preferences, Progress, Key Decisions and Next Steps.";
         const requestParams = {
             mode: "history" as const, promptContract: contract, enforceMandatoryReading: true,
+            toolResultChars: config.toolResultChars,
             filesTouchedLedger: { mode: "off" as const },
             focusText: instructions ? undefined : event.preparation.customInstructions,
         };
-        const fixed = prepareSummaryRequest({ ...requestParams, serializedConversation: "" });
-        const capacity = summarizer.model.contextWindow - summarizer.model.maxTokens - fixed.estimatedInputTokens;
+        const fixed = prepareSummaryRequest({ ...requestParams, messages: [] });
+        const capacity = summarizer.model.contextWindow - summarizer.model.maxTokens - estimateRequestTokens(fixed, summarizer.model.id);
         if (capacity <= 0) throw new RequiredReadingError("Branch summary instructions leave no source capacity");
         const prepared = prepareBranchEntries(event.preparation.entriesToSummarize, capacity);
-        const request = prepareSummaryRequest({
-            ...requestParams,
-            serializedConversation: serializePreparedMessages(prepared.messages, config.toolResultChars),
+        const request = prepareSummaryRequest({ ...requestParams, messages: prepared.messages });
+        const plan = preflightSummaryBatch({
+            batch: { kind: "history-only", history: request }, summarizer,
+            reserveTokens: summarizer.model.maxTokens, overflow: "trim-tools",
         });
-        const plan = preflightSummaryBatch({ batch: { kind: "history-only", history: request }, summarizer, reserveTokens: summarizer.model.maxTokens });
         const result = await executePreflightedSummaryBatch(plan, event.signal, {
+            notify: (message) => notify(ctx, message, "info"),
             complete: deps.complete ?? ((model, context, options) => ctx.modelRegistry.streamSimple(model, context, {
                 ...options, sessionId: randomUUID(), cacheRetention: "none",
             }).result()),
@@ -538,18 +525,29 @@ export async function runGroundedCompaction(
 ): Promise<{ compaction: { summary: string; firstKeptEntryId: string; tokensBefore: number; details: GroundedCompactionDetails } } | { cancel: true } | undefined> {
     let summarizerIdentity = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "unresolved";
     let enforceReading = false;
-    const failsClosed = (cause: unknown) => enforceReading || cause instanceof RetentionError || cause instanceof IncompleteSummaryError || cause instanceof RequiredReadingError;
+    const failureCode = (cause: unknown) => {
+        if (cause instanceof RetentionError) return cause.code;
+        if (cause instanceof IncompleteSummaryError) return "incomplete-summary";
+        if (cause instanceof RequiredReadingError) return "required-reading-failed";
+        if (cause instanceof SummaryCapacityError) {
+            const { kind } = cause.issue;
+            return kind === "provider-overflow" || kind === "request-too-large" ? "context-overflow" : kind;
+        }
+        return enforceReading ? "summary-failed" : undefined;
+    };
     const reportFailure = (cause: unknown, prefix: string) => {
         const message = cause instanceof Error ? cause.message : String(cause);
-        if (failsClosed(cause)) {
+        const code = failureCode(cause);
+        if (code) {
             const diagnostic = JSON.stringify({
-                operation: "grounded-compaction", code: cause instanceof RetentionError ? cause.code : cause instanceof IncompleteSummaryError ? "incomplete-summary" : "required-reading-failed",
+                operation: "grounded-compaction", code,
                 summarizer: summarizerIdentity, sessionId: ctx.sessionManager.getSessionId(),
                 entryIds: cause instanceof RetentionError ? cause.entryIds : [], message,
             });
             if (ctx.hasUI) ctx.ui.notify(diagnostic, "warning");
             else process.stderr.write(`${diagnostic}\n`);
         } else notify(ctx, `${prefix}: ${message}`, "warning");
+        return code !== undefined;
     };
     try {
         throwIfAborted(event.signal);
@@ -575,7 +573,7 @@ export async function runGroundedCompaction(
             };
         }
         const summaryDeps: SummaryExecutionDeps = {
-            ...deps,
+            notify: (message) => notify(ctx, message, "info"),
             // Keep one-off summaries off the active conversation's Claude session lane.
             complete: deps.complete ?? ((model, context, options) => ctx.modelRegistry.streamSimple(model, context, {
                 ...options,
@@ -615,10 +613,7 @@ export async function runGroundedCompaction(
             previousSummary,
             priorUserMessages,
             filesTouchedLedger,
-            retention: retention ? {
-                history: serializeRetentionSpan(retention.sources.history, retention.sources, config.toolResultChars),
-                turnPrefix: serializeRetentionSpan(retention.sources.turnPrefix, retention.sources, config.toolResultChars),
-            } : undefined,
+            retention: retention?.sources,
         });
         const reserveTokens = event.preparation.settings.reserveTokens;
         // The session may switch models while the summary is written, so each capacity check reads the selected model.
@@ -677,8 +672,8 @@ export async function runGroundedCompaction(
                     }
                 }
 
-                const plan = preflightSummaryBatch({ batch, summarizer, reserveTokens });
                 summarizerIdentity = `${summarizer.model.provider}/${summarizer.model.id}`;
+                const plan = preflightSummaryBatch({ batch, summarizer, reserveTokens, overflow: "trim-tools" });
                 const summary = await executePreflightedSummaryBatch(
                     plan,
                     event.signal,
@@ -713,7 +708,8 @@ export async function runGroundedCompaction(
             if (isAbortError(error) || event.signal.aborted) {
                 return { cancel: true };
             }
-            notify(ctx, `Grounded compaction capacity routing failed: ${describePresetFallback(error)}`, "warning");
+            if (error instanceof SummaryCapacityError && "modelKey" in error.issue) summarizerIdentity = error.issue.modelKey;
+            reportFailure(error, "Grounded compaction capacity routing failed");
             return { cancel: true };
         }
 
@@ -745,16 +741,16 @@ export async function runGroundedCompaction(
             if (isAbortError(error) || event.signal.aborted) {
                 return { cancel: true };
             }
-            reportFailure(error, "Grounded compaction failed");
-            return route.kind === "large-context" || failsClosed(error) ? { cancel: true } : undefined;
+            const cancel = reportFailure(error, "Grounded compaction failed");
+            return route.kind === "large-context" || cancel ? { cancel: true } : undefined;
         }
     } catch (error) {
         if (isAbortError(error) || event.signal.aborted) {
             return { cancel: true };
         }
 
-        reportFailure(error, "Grounded compaction failed");
-        return failsClosed(error) || parseCompactInstructions(event.customInstructions).usesPresetDirective ? { cancel: true } : undefined;
+        const cancel = reportFailure(error, "Grounded compaction failed");
+        return cancel || parseCompactInstructions(event.customInstructions).usesPresetDirective ? { cancel: true } : undefined;
     }
 }
 

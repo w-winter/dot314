@@ -127,7 +127,7 @@ function fixedPromptTokens(
         previousSummary: previousSummary ?? undefined,
         filesTouchedLedger,
     });
-    return estimateInputTokens(`${DEFAULT_SYSTEM_PROMPT}\n\n${emptySourcePrompt}`);
+    return estimateInputTokens(`${DEFAULT_SYSTEM_PROMPT}\n\n${emptySourcePrompt}`, createModel().id);
 }
 
 function createCapacityModel(

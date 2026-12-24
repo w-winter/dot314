@@ -18,8 +18,8 @@ interface RequiredReadingResponse {
 }
 
 export class RequiredReadingError extends Error {
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
         this.name = "RequiredReadingError";
     }
 }
@@ -41,7 +41,13 @@ export function parseRequiredReadingResponse(response: string): RequiredReadingR
     if (!match || [...response.matchAll(/^<\/?grounded-required-reading>\r?$/gm)].length !== 2) {
         throw new RequiredReadingError("Missing or ambiguous grounded-required-reading response block");
     }
-    const value: unknown = JSON.parse(match[1]);
+    let value: unknown;
+    try {
+        value = JSON.parse(match[1]);
+    } catch (cause) {
+        if (!(cause instanceof SyntaxError)) throw cause;
+        throw new RequiredReadingError("Required reading must be valid JSON", { cause });
+    }
     if (!Check(ReadingResponseSchema, value) || value.paths.some((file) => !path.isAbsolute(file) || file.includes("\0"))) {
         throw new RequiredReadingError("Required reading must contain only absolute file paths");
     }

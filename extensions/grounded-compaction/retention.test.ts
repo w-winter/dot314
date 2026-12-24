@@ -527,14 +527,12 @@ describe("grounded retention boundaries", () => {
         const sources = prepareRetentionSources(event, snapshot, flagChars);
         const batch = prepareSummaryBatch({
             event, promptContract: "Preserve the goal", toolResultChars: null, filesTouchedLedger: { mode: "off" },
-            retention: {
-                history: serializeRetentionSpan(sources.history, sources, null),
-                turnPrefix: serializeRetentionSpan(sources.turnPrefix, sources, null),
-            },
+            retention: sources,
         });
-        const plan = preflightSummaryBatch({ batch, summarizer: { model: createModel() }, reserveTokens: 500 });
+        const plan = preflightSummaryBatch({ batch, summarizer: { model: createModel() }, reserveTokens: 500, overflow: "trim-tools" });
         let requests = 0;
         const result = await executePreflightedSummaryBatch(plan, event.signal, {
+            notify: assert.fail,
             complete: async (_model, context) => {
                 requests++;
                 assert.match(context.systemPrompt ?? "", /No entries are eligible for shortening; use \{"decisions":\[\]\}/);
@@ -552,6 +550,7 @@ describe("grounded retention boundaries", () => {
         assert.ok(retained.supplement.includes(authorization));
         assert.ok(!retained.supplement.includes("Skill instructions."));
         await assert.rejects(executePreflightedSummaryBatch(plan, event.signal, {
+            notify: assert.fail,
             complete: async () => createAssistantResponse(envelope([{ entryId: skill, action: "reference", note: "Skill expansion" }])),
         }), /not offered/);
     });
@@ -564,12 +563,9 @@ describe("grounded retention boundaries", () => {
         const { event, sources } = prepare(session);
         const batch = prepareSummaryBatch({
             event, promptContract: "Preserve the goal", toolResultChars: null, filesTouchedLedger: { mode: "off" },
-            retention: {
-                history: serializeRetentionSpan(sources.history, sources, null),
-                turnPrefix: serializeRetentionSpan(sources.turnPrefix, sources, null),
-            },
+            retention: sources,
         });
-        const plan = preflightSummaryBatch({ batch, summarizer: { model: createModel() }, reserveTokens: 500 });
+        const plan = preflightSummaryBatch({ batch, summarizer: { model: createModel() }, reserveTokens: 500, overflow: "trim-tools" });
         const prompts: string[] = [];
         const complete = async (_model: Model<Api>, context: { systemPrompt?: string; messages: readonly { content: unknown }[] }) => {
             const prompt = JSON.stringify(context.messages);
@@ -579,7 +575,7 @@ describe("grounded retention boundaries", () => {
             assert.ok(!context.systemPrompt?.includes(id === first ? second : first));
             return createAssistantResponse(envelope([{ entryId: id, action: "excerpt", ranges: [{ startLine: 2, endLine: 2 }] }], `Body for ${id}`));
         };
-        const result = await executePreflightedSummaryBatch(plan, event.signal, { complete });
+        const result = await executePreflightedSummaryBatch(plan, event.signal, { complete, notify: assert.fail });
         assert.equal(prompts.length, 2);
         assert.match(prompts[0], /retention-editable/);
         assert.deepEqual([...result.decisions.keys()].sort(), [first, second].sort());

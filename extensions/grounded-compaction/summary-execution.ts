@@ -1,10 +1,10 @@
-import type { Api, AssistantMessage, Context, Message, Model, Provider, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import { isContextOverflow, type Api, type AssistantMessage, type Context, type Message, type Model, type Provider, type SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { completeSimple } from "@earendil-works/pi-ai/compat";
 import type { SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 
 import { estimateInputTokens } from "../_shared/compaction-serialization.ts";
 import type { SavedRetentionDecision } from "../_shared/grounded-compaction-record.ts";
-import { parseRetentionResponse, RetentionError, type RetentionSpan } from "./retention.ts";
+import { parseRetentionResponse, RetentionError, serializeRetentionSpan, type RetentionSources, type RetentionSpan } from "./retention.ts";
 import { REQUIRED_READING_INSTRUCTIONS, parseRequiredReadingResponse, type RequiredReadingRecord } from "./required-reading.ts";
 import {
     resolvePresetSummarizer,
@@ -29,7 +29,8 @@ export type PreparedSummaryRequest = Readonly<{
     mode: SummaryMode;
     systemPrompt: string;
     userPrompt: string;
-    estimatedInputTokens: number;
+    reducedLimit: number | null;
+    withToolLimit: (chars: number) => PreparedSummaryRequest;
     retention?: RetentionSpan;
     enforceMandatoryReading?: boolean;
 }>;
@@ -74,6 +75,7 @@ export type SummaryExecutionRoute =
     }>;
 
 type SummaryCapacityIssue =
+    | Readonly<{ kind: "provider-overflow"; mode: SummaryMode; message: string }>
     | Readonly<{ kind: "invalid-reserve-tokens"; reserveTokens: number }>
     | Readonly<{ kind: "invalid-context-window"; modelKey: string; contextWindow: number }>
     | Readonly<{ kind: "invalid-max-output-tokens"; modelKey: string; maxTokens: number }>
@@ -86,7 +88,7 @@ type SummaryCapacityIssue =
         contextWindow: number;
     }>;
 
-export type SummaryExecutionDeps = { complete: typeof completeSimple };
+export type SummaryExecutionDeps = { complete: typeof completeSimple; notify(message: string): void };
 
 export type PortableSummaryCompletion = (
     model: Model<Api>,
@@ -112,6 +114,8 @@ export class IncompleteSummaryError extends Error {
 
 function describeSummaryCapacityIssue(issue: SummaryCapacityIssue): string {
     switch (issue.kind) {
+        case "provider-overflow":
+            return `${issue.mode} summary input exceeded the provider's context window: ${issue.message}`;
         case "invalid-reserve-tokens":
             return `Invalid summary reserveTokens: ${issue.reserveTokens}`;
         case "invalid-context-window":
@@ -137,27 +141,58 @@ export class SummaryCapacityError extends Error {
 export function prepareSummaryRequest(params: {
     mode: SummaryMode;
     promptContract: string;
-    serializedConversation: string;
+    messages: SessionBeforeCompactEvent["preparation"]["messagesToSummarize"];
+    toolResultChars: number | null;
     previousSummary?: string;
     priorUserMessages?: string;
     focusText?: string;
     filesTouchedLedger: FilesTouchedLedger;
     splitTurn?: boolean;
-    retention?: RetentionSpan;
+    retention?: RetentionSources;
     enforceMandatoryReading?: boolean;
-}): PreparedSummaryRequest {
-    const userPrompt = buildSummaryUserPrompt(params);
+}, reducedLimit: number | null = null): PreparedSummaryRequest {
+    const { mode, retention: sources, toolResultChars } = params;
+    const retention = sources && serializeRetentionSpan(
+        mode === "history" ? sources.history : sources.turnPrefix, sources, toolResultChars, reducedLimit,
+    );
+    const serializedConversation = retention?.text ?? serializePreparedMessages(params.messages, toolResultChars, reducedLimit);
+    const userPrompt = buildSummaryUserPrompt({ ...params, serializedConversation });
     const systemPrompt = DEFAULT_SYSTEM_PROMPT
-        + (params.retention ? `\n\n${buildRetentionResponseInstructions([...params.retention.offered.keys()])}` : "")
+        + (retention ? `\n\n${buildRetentionResponseInstructions([...retention.offered.keys()])}` : "")
         + (params.enforceMandatoryReading ? `\n\n${REQUIRED_READING_INSTRUCTIONS}` : "");
     return {
-        mode: params.mode,
-        systemPrompt,
-        userPrompt,
-        estimatedInputTokens: estimateInputTokens(`${systemPrompt}\n\n${userPrompt}`),
-        retention: params.retention,
+        mode, systemPrompt, userPrompt, retention, reducedLimit,
         enforceMandatoryReading: params.enforceMandatoryReading,
+        withToolLimit: (chars) => prepareSummaryRequest(params, Math.min(chars, toolResultChars ?? chars)),
     };
+}
+
+export function estimateRequestTokens(request: PreparedSummaryRequest, modelId: string): number {
+    return estimateInputTokens(`${request.systemPrompt}\n\n${request.userPrompt}`, modelId);
+}
+
+// Rebuild from typed messages: quoted tool output in user text must never be shortened.
+function reduceToolResults(request: PreparedSummaryRequest, modelId: string, budget: number | "retry") {
+    let best = request.withToolLimit(1);
+    const minimum = estimateRequestTokens(best, modelId);
+    const current = estimateRequestTokens(request, modelId);
+    // Providers can reject a prompt without reporting its size. Halve the reducible part for one retry.
+    const target = budget === "retry" ? Math.floor((current + minimum) / 2) : budget;
+    if (minimum >= current || minimum > target) return undefined;
+
+    let low = 2;
+    let high = request.reducedLimit ?? request.userPrompt.length;
+    while (low <= high) {
+        const limit = Math.floor((low + high) / 2);
+        const candidate = request.withToolLimit(limit);
+        if (estimateRequestTokens(candidate, modelId) <= target) {
+            best = candidate;
+            low = limit + 1;
+        } else {
+            high = limit - 1;
+        }
+    }
+    return best;
 }
 
 function resolveModelSummaryCapacity(model: Model<Api>, reserveTokens: number): ModelSummaryCapacity {
@@ -192,28 +227,31 @@ export function preflightSummaryBatch(params: {
     batch: PreparedSummaryBatch;
     summarizer: ResolvedSummarizer;
     reserveTokens: number;
+    overflow: "reroute" | "trim-tools";
 }): PreflightedSummaryBatch {
-    const capacity = resolveModelSummaryCapacity(params.summarizer.model, params.reserveTokens);
-    const requests = params.batch.kind === "history-only"
-        ? [params.batch.history]
-        : [params.batch.history, params.batch.turnPrefix].filter(
-            (request): request is PreparedSummaryRequest => request !== undefined,
-        );
-
-    for (const request of requests) {
-        if (request.estimatedInputTokens + capacity.reservedOutputTokens > capacity.contextWindow) {
-            throw new SummaryCapacityError({
-                kind: "request-too-large",
-                modelKey: capacity.modelKey,
-                mode: request.mode,
-                estimatedInputTokens: request.estimatedInputTokens,
-                reservedOutputTokens: capacity.reservedOutputTokens,
-                contextWindow: capacity.contextWindow,
-            });
+    const { summarizer, batch } = params;
+    const capacity = resolveModelSummaryCapacity(summarizer.model, params.reserveTokens);
+    const budget = capacity.contextWindow - capacity.reservedOutputTokens;
+    const fit = (request: PreparedSummaryRequest) => {
+        const estimatedInputTokens = estimateRequestTokens(request, summarizer.model.id);
+        if (estimatedInputTokens <= budget) return request;
+        if (params.overflow === "trim-tools") {
+            const reduced = reduceToolResults(request, summarizer.model.id, budget);
+            if (reduced) return reduced;
         }
-    }
-
-    return { batch: params.batch, summarizer: params.summarizer, capacity };
+        throw new SummaryCapacityError({
+            kind: "request-too-large",
+            modelKey: capacity.modelKey,
+            mode: request.mode,
+            estimatedInputTokens,
+            reservedOutputTokens: capacity.reservedOutputTokens,
+            contextWindow: capacity.contextWindow,
+        });
+    };
+    const fitted = batch.kind === "history-only"
+        ? { ...batch, history: fit(batch.history) }
+        : { ...batch, history: batch.history && fit(batch.history), turnPrefix: fit(batch.turnPrefix) };
+    return { batch: fitted, summarizer, capacity };
 }
 
 function buildSummaryRequestMessage(userPrompt: string): Message {
@@ -293,6 +331,11 @@ async function executePreparedSummaryRequestResult(params: {
     if (isSignalAborted(params.signal) || response.stopReason === "aborted") {
         throw new CompactionAbortedError();
     }
+    if (isContextOverflow(response, params.summarizer.model.contextWindow)) {
+        throw new SummaryCapacityError({
+            kind: "provider-overflow", mode: params.request.mode, message: response.errorMessage ?? "Input filled the context window",
+        });
+    }
     if (response.stopReason === "error") {
         throw new Error(response.errorMessage || "Summarization failed");
     }
@@ -309,7 +352,7 @@ async function executePreparedSummaryRequestResult(params: {
 }
 
 export async function executePortableSummaryRequestResult(params: {
-    request: PreparedSummaryRequest;
+    request: Pick<PreparedSummaryRequest, "systemPrompt" | "userPrompt">;
     summarizer: ResolvedSummarizer;
     provider: Provider;
     maxOutputTokens: number;
@@ -347,13 +390,31 @@ export async function executePortableSummaryRequestResult(params: {
     return { summary, usage: normalizeSummaryUsage(response.usage) };
 }
 
-async function executePreparedSummaryRequest(params: {
-    request: PreparedSummaryRequest;
-    summarizer: ResolvedSummarizer;
-    maxOutputTokens: number;
-    signal: AbortSignal;
-}, deps: SummaryExecutionDeps): Promise<string> {
-    return (await executePreparedSummaryRequestResult(params, deps)).summary;
+async function executePreparedSummaryRequest(
+    request: PreparedSummaryRequest,
+    plan: PreflightedSummaryBatch,
+    signal: AbortSignal,
+    deps: SummaryExecutionDeps,
+): Promise<string> {
+    const { summarizer, capacity } = plan;
+    const run = async (input: PreparedSummaryRequest) => (await executePreparedSummaryRequestResult({
+        request: input, summarizer, maxOutputTokens: capacity.requestedOutputTokens, signal,
+    }, deps)).summary;
+
+    const label = `Grounded compaction ${request.mode} on ${capacity.modelKey}`;
+    if (request.reducedLimit !== null) {
+        deps.notify(`${label}: limiting each tool result to ${request.reducedLimit} characters to fit the context window.`);
+    }
+    try {
+        return await run(request);
+    } catch (error) {
+        if (!(error instanceof SummaryCapacityError) || error.issue.kind !== "provider-overflow") throw error;
+        throwIfAborted(signal);
+        const reduced = reduceToolResults(request, summarizer.model.id, "retry");
+        if (!reduced) throw error;
+        deps.notify(`${label}: provider rejected the prompt as too long. Retrying with ${reduced.reducedLimit} characters per tool result.`);
+        return run(reduced);
+    }
 }
 
 export function prepareSummaryBatch(params: {
@@ -364,67 +425,29 @@ export function prepareSummaryBatch(params: {
     previousSummary?: string;
     priorUserMessages?: string;
     filesTouchedLedger: FilesTouchedLedger;
-    retention?: { history: RetentionSpan; turnPrefix: RetentionSpan };
+    retention?: RetentionSources;
     enforceMandatoryReading?: boolean;
     previousReading?: RequiredReadingRecord;
 }): PreparedSummaryBatch {
-    const { event, promptContract, toolResultChars, focusText, previousSummary, filesTouchedLedger } = params;
-    if (event.preparation.isSplitTurn && event.preparation.turnPrefixMessages.length > 0) {
-        const history = event.preparation.messagesToSummarize.length > 0
-            ? prepareSummaryRequest({
-                enforceMandatoryReading: params.enforceMandatoryReading,
-                mode: "history",
-                promptContract,
-                retention: params.retention?.history,
-                serializedConversation: params.retention ? params.retention.history.text : serializePreparedMessages(
-                    event.preparation.messagesToSummarize,
-                    toolResultChars,
-                ),
-                previousSummary,
-                priorUserMessages: params.priorUserMessages,
-                focusText,
-                filesTouchedLedger,
-                splitTurn: true,
-            })
-            : undefined;
-        const turnPrefix = prepareSummaryRequest({
-            enforceMandatoryReading: params.enforceMandatoryReading,
-            mode: "turn-prefix",
-            promptContract,
-            priorUserMessages: history ? undefined : params.priorUserMessages,
-            retention: params.retention?.turnPrefix,
-            serializedConversation: params.retention ? params.retention.turnPrefix.text : serializePreparedMessages(
-                event.preparation.turnPrefixMessages,
-                toolResultChars,
-            ),
-            focusText,
-            filesTouchedLedger,
-        });
-        return {
-            kind: "split-turn",
-            history,
-            turnPrefix,
-            carriedHistorySummary: history ? undefined : previousSummary,
-            carriedReading: history ? undefined : params.previousReading,
-        };
+    const { event, previousReading, previousSummary, priorUserMessages, ...common } = params;
+    const { isSplitTurn, messagesToSummarize, turnPrefixMessages } = event.preparation;
+    const historyRequest = (splitTurn: boolean) => prepareSummaryRequest({
+        ...common, mode: "history", messages: messagesToSummarize, previousSummary, priorUserMessages, splitTurn,
+    });
+    if (!isSplitTurn || !turnPrefixMessages.length) {
+        return { kind: "history-only", history: historyRequest(false) };
     }
 
+    const history = messagesToSummarize.length ? historyRequest(true) : undefined;
     return {
-        kind: "history-only",
-        history: prepareSummaryRequest({
-            enforceMandatoryReading: params.enforceMandatoryReading,
-            mode: "history",
-            promptContract,
-            retention: params.retention?.history,
-            serializedConversation: params.retention ? params.retention.history.text : serializePreparedMessages(
-                event.preparation.messagesToSummarize,
-                toolResultChars,
-            ),
-            previousSummary,
-            priorUserMessages: params.priorUserMessages,
-            focusText,
-            filesTouchedLedger,
+        kind: "split-turn",
+        history,
+        turnPrefix: prepareSummaryRequest({
+            ...common, mode: "turn-prefix", messages: turnPrefixMessages,
+            priorUserMessages: history ? undefined : priorUserMessages,
         }),
+        carriedHistorySummary: history ? undefined : previousSummary,
+        carriedReading: history ? undefined : previousReading,
     };
 }
 
@@ -435,15 +458,7 @@ export async function executePreflightedSummaryBatch(
 ): Promise<{ summaryBody: string; decisions: ReadonlyMap<string, SavedRetentionDecision>; reading?: RequiredReadingRecord }> {
     // Each output is stripped before merging so a copied ledger cannot survive inside the merged summary
     const execute = async (request: PreparedSummaryRequest) => {
-        const response = await executePreparedSummaryRequest(
-            {
-                request,
-                summarizer: plan.summarizer,
-                maxOutputTokens: plan.capacity.requestedOutputTokens,
-                signal,
-            },
-            deps,
-        );
+        const response = await executePreparedSummaryRequest(request, plan, signal, deps);
         const readingResponse = request.enforceMandatoryReading ? parseRequiredReadingResponse(response) : undefined;
         const body = readingResponse ? readingResponse.summaryBody : response;
         const parsed = request.retention
@@ -505,6 +520,7 @@ export async function selectOrdinarySummaryRoute(params: {
                 batch: params.batch,
                 summarizer: params.defaultSummarizer,
                 reserveTokens: params.reserveTokens,
+                overflow: params.config.largeContextPreset ? "reroute" : "trim-tools",
             }),
         };
     } catch (error) {
@@ -529,6 +545,7 @@ export async function selectOrdinarySummaryRoute(params: {
             batch: params.batch,
             summarizer: largeSummarizer,
             reserveTokens: params.reserveTokens,
+            overflow: "trim-tools",
         });
 
         return {

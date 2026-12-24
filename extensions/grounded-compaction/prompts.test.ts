@@ -91,6 +91,13 @@ describe("grounded-compaction message serialization", () => {
         );
     });
 
+    it("never splits a surrogate pair at a tool-result limit and reports the actual omission", () => {
+        const result = messageEntry("unicode", "toolResult", "a🎉b");
+        const truncated = serializePreparedMessages([result.message], 2);
+        assert.ok(truncated.isWellFormed());
+        assert.match(truncated, /a\n\n\[\.\.\. 3 more characters truncated\]/);
+    });
+
     it("does not truncate tool-result text at the exact limit", () => {
         assert.equal(serializePreparedMessages(messages, 6), serializePreparedMessages(messages));
         assert.match(serializePreparedMessages(messages, 5), /\[\.\.\. 1 more characters truncated\]$/);
