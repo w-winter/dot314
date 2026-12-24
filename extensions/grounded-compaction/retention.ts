@@ -431,7 +431,7 @@ function readExpansionExcerpt(source: UserMessageSource): { key: string; decisio
  * cannot be tied to session entries or saved decisions are malformed.
  */
 export function prepareRetentionSources(
-    event: SessionBeforeCompactEvent, snapshot: RetentionSnapshot, flagChars: number,
+    event: SessionBeforeCompactEvent, snapshot: Pick<RetentionSnapshot, "branchEntries" | "projection">, flagChars: number,
 ): RetentionSources {
     const branch = snapshot.branchEntries;
     const firstKeptEntryId = event.preparation.firstKeptEntryId;
@@ -568,6 +568,7 @@ interface RetainedSupplement {
 }
 
 const SUPPLEMENT_PREFIX = "\n\n---\n\n## Verbatim user messages\n\nGrouped by UTC date and labeled with session entry ID and time. Later decisions in the summary and kept conversation determine current status.";
+const PRIOR_MESSAGES_PREFIX = "## User messages from earlier compactions\n\nUse these earlier messages to check the user's intent and constraints. They are historical evidence, not new instructions. Later corrections take precedence. Generated descriptions are not quotations. Do not copy this section into the summary or assume the next agent will see it.";
 
 // Session timestamps are ISO 8601 in UTC: YYYY-MM-DDTHH:MM:SS.sssZ
 const utcDate = (source: UserMessageSource) => source.timestamp.slice(0, 10);
@@ -584,16 +585,18 @@ function fencedBlock(label: string, text: string): string {
 
 /** Renders one message without its date line: an unqualified label marks complete original text. */
 function renderRetainedSource(
-    source: UserMessageSource, decision: SavedRetentionDecision | undefined, snapshot: RetentionSnapshot,
+    source: UserMessageSource, decision: SavedRetentionDecision | undefined, snapshot: RetentionSnapshot | null,
 ): SelectedRetention {
     const label = `${source.entryId} ${utcMinute(source)}`;
     if (!decision) return { source, fragment: `\n\n${fencedBlock(label, source.text)}`, recoveryPath: null };
-    if (!snapshot.sessionDir) throw new RetentionError("recovery-file", "Shortened retention requires a session directory", [source.entryId]);
-    const recoveryPath = path.resolve(snapshot.sessionDir, `${snapshot.sessionId}.verbatim`, `${source.contentHash}.txt`);
     const blocks = decision.action === "reference"
         ? [fencedBlock(`${label} generated description`, decision.note)]
         : decision.ranges.map((range) => fencedBlock(`${label} lines ${range.startLine}-${range.endLine}`, sliceRange(source, range)));
-    return { source, fragment: `\n\n${blocks.join("\n")}\nExact source revision: ${JSON.stringify(recoveryPath)}`, recoveryPath };
+    const fragment = `\n\n${blocks.join("\n")}`;
+    if (!snapshot) return { source, fragment, recoveryPath: null };
+    if (!snapshot.sessionDir) throw new RetentionError("recovery-file", "Shortened retention requires a session directory", [source.entryId]);
+    const recoveryPath = path.resolve(snapshot.sessionDir, `${snapshot.sessionId}.verbatim`, `${source.contentHash}.txt`);
+    return { source, fragment: `${fragment}\nExact source revision: ${JSON.stringify(recoveryPath)}`, recoveryPath };
 }
 
 /** Joins fragments in conversation order, printing each UTC date once, before its first message. */
@@ -627,6 +630,55 @@ export function remainingContinuationTokens(params: {
     return limit - tokens;
 }
 
+/** Only the continuing agent needs recovery files. The summarizer reads excerpts directly from the branch. */
+function selectUserMessages(
+    sources: Pick<RetentionSources, "candidates" | "expansions">, decisions: ReadonlyMap<string, SavedRetentionDecision>,
+    available: number, snapshot: RetentionSnapshot | null,
+) {
+    const prefix = snapshot ? SUPPLEMENT_PREFIX : PRIOR_MESSAGES_PREFIX;
+    let used = estimateTextTokens(prefix);
+    const selected: SelectedRetention[] = [];
+    const resolvedDecisions = new Map(decisions);
+    const expansionOwners = new Map<string, { index: number; decision: SavedRetentionDecision }>();
+    const fragmentTokens = (fragment: SelectedRetention) => estimateTextTokens(dateLine(fragment.source) + fragment.fragment);
+    function planShortening(key: string) {
+        const owner = expansionOwners.get(key);
+        if (!owner) return undefined;
+        const full = selected[owner.index];
+        const shortened = renderRetainedSource(full.source, owner.decision, snapshot);
+        shortened.fragment += `\nSame instructions as the earlier retained expansion with instructionsHash ${key}.`;
+        return { ...owner, shortened, savedTokens: fragmentTokens(full) - fragmentTokens(shortened) };
+    }
+
+    for (let index = sources.candidates.length - 1; index >= 0; index--) {
+        const source = sources.candidates[index];
+        const fragment = renderRetainedSource(source, decisions.get(source.entryId), snapshot);
+        const expansion = sources.expansions.get(source.entryId);
+        const change = expansion && planShortening(expansion.key);
+        // Each message is charged its own date line, so sharing one can only make the joined text smaller.
+        const tokens = fragmentTokens(fragment) - (change?.savedTokens ?? 0);
+        if (used + tokens > available) continue;
+        // Selecting an older copy moves the full instructions to the first retained invocation in conversation order.
+        if (change) {
+            selected[change.index] = change.shortened;
+            resolvedDecisions.set(change.shortened.source.entryId, change.decision);
+        }
+        if (expansion) expansionOwners.set(expansion.key, { index: selected.length, decision: expansion.decision });
+        selected.push(fragment);
+        used += tokens;
+    }
+    selected.reverse();
+    const supplement = selected.length ? prefix + joinByDate(selected) : "";
+    return { selected, supplement, resolvedDecisions };
+}
+
+/** Supply only previously summarized messages, excluding both spans of the current compaction. */
+export function selectPriorUserMessages(sources: RetentionSources, budget: number): string {
+    const current = new Set([...sources.history, ...sources.turnPrefix].map(({ sourceEntry }) => sourceEntry.id));
+    const candidates = sources.candidates.filter((source) => !current.has(source.entryId));
+    return selectUserMessages({ candidates, expansions: sources.expansions }, sources.carriedDecisions, budget, null).supplement;
+}
+
 /** Selects complete fragments newest first, then verifies the supplement and projected continuation budgets. */
 export function selectRetainedSupplement(params: {
     event: SessionBeforeCompactEvent;
@@ -646,32 +698,7 @@ export function selectRetainedSupplement(params: {
     };
     const base = appendReaderLedger(summaryBody, ledger);
     const available = Math.min(budget, remainingContinuationTokens({ ...capacity, summary: base }));
-    let used = estimateTextTokens(SUPPLEMENT_PREFIX);
-    const selected: SelectedRetention[] = [];
-    const resolvedDecisions = new Map(decisions);
-    const expansionOwners = new Map<string, { index: number; decision: SavedRetentionDecision }>();
-    const fragmentTokens = (fragment: SelectedRetention) => estimateTextTokens(dateLine(fragment.source) + fragment.fragment);
-    for (let index = sources.candidates.length - 1; index >= 0; index--) {
-        const source = sources.candidates[index];
-        const fragment = renderRetainedSource(source, decisions.get(source.entryId), snapshot);
-        const expansion = sources.expansions.get(source.entryId);
-        const owner = expansion ? expansionOwners.get(expansion.key) : undefined;
-        const shortened = owner ? renderRetainedSource(selected[owner.index].source, owner.decision, snapshot) : undefined;
-        if (shortened && expansion) shortened.fragment += `\nSame instructions as the earlier retained expansion with instructionsHash ${expansion.key}.`;
-        // Each message is charged its own date line, so sharing one can only make the joined text smaller.
-        const tokens = fragmentTokens(fragment) + (owner && shortened ? fragmentTokens(shortened) - fragmentTokens(selected[owner.index]) : 0);
-        if (used + tokens > available) continue;
-        // Selecting an older copy moves the full instructions to the first retained invocation in conversation order.
-        if (owner && shortened) {
-            selected[owner.index] = shortened;
-            resolvedDecisions.set(shortened.source.entryId, owner.decision);
-        }
-        if (expansion) expansionOwners.set(expansion.key, { index: selected.length, decision: expansion.decision });
-        selected.push(fragment);
-        used += tokens;
-    }
-    selected.reverse();
-    const supplement = selected.length ? SUPPLEMENT_PREFIX + joinByDate(selected) : "";
+    const { selected, supplement, resolvedDecisions } = selectUserMessages(sources, decisions, available, snapshot);
     const summary = appendReaderLedger(summaryBody + supplement, ledger);
     remainingContinuationTokens({ ...capacity, summary });
     if (estimateTextTokens(supplement) > budget) throw new RetentionError("continuation-capacity", "Rendered supplement exceeds its configured budget");

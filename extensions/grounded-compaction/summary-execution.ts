@@ -139,6 +139,7 @@ export function prepareSummaryRequest(params: {
     promptContract: string;
     serializedConversation: string;
     previousSummary?: string;
+    priorUserMessages?: string;
     focusText?: string;
     filesTouchedLedger: FilesTouchedLedger;
     splitTurn?: boolean;
@@ -361,6 +362,7 @@ export function prepareSummaryBatch(params: {
     toolResultChars: number | null;
     focusText?: string;
     previousSummary?: string;
+    priorUserMessages?: string;
     filesTouchedLedger: FilesTouchedLedger;
     retention?: { history: RetentionSpan; turnPrefix: RetentionSpan };
     enforceMandatoryReading?: boolean;
@@ -379,6 +381,7 @@ export function prepareSummaryBatch(params: {
                     toolResultChars,
                 ),
                 previousSummary,
+                priorUserMessages: params.priorUserMessages,
                 focusText,
                 filesTouchedLedger,
                 splitTurn: true,
@@ -388,6 +391,7 @@ export function prepareSummaryBatch(params: {
             enforceMandatoryReading: params.enforceMandatoryReading,
             mode: "turn-prefix",
             promptContract,
+            priorUserMessages: history ? undefined : params.priorUserMessages,
             retention: params.retention?.turnPrefix,
             serializedConversation: params.retention ? params.retention.turnPrefix.text : serializePreparedMessages(
                 event.preparation.turnPrefixMessages,
@@ -417,6 +421,7 @@ export function prepareSummaryBatch(params: {
                 toolResultChars,
             ),
             previousSummary,
+            priorUserMessages: params.priorUserMessages,
             focusText,
             filesTouchedLedger,
         }),

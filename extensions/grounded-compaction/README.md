@@ -48,6 +48,8 @@ The example also mentions RepoPrompt. Remove those instructions if you use other
   "enforceCompactionMandatoryReading": false,
   "enforceBranchMandatoryReading": false,
   "toolResultChars": null,
+  "summarizerPriorUserMessageTokens": 24000,
+  "verbatimUserMessageTokens": null,
   "defaultPreset": "current",
   "presets": {}
 }
@@ -83,6 +85,14 @@ For branch summaries, the checker uses the destination branch's context. Reads a
 The initial hidden reminder points to the `<grounded-required-reading>` block in the latest summary. Blocked-tool errors identify missing line ranges. While files remain unread, only `read`, `grep`, `find` and `ls` run. When the model cannot call `read` directly, it can use shell tools such as `exec` and `exec_command`. Nested non-reading tools stay blocked. These shell commands can also modify files, so this is a workflow check rather than a security boundary. Full reading releases the restriction. If the agent tries to finish early, one hidden follow-up lists the remaining ranges.
 
 Run `/reading-gate-off` to suspend enforcement until the next compaction or branch summary. Set either configuration option to `false` to disable enforcement for that summary type across sessions. Extensions that rewrite provider payloads or run later context filters can change what reaches the model. Load the reading check after context-filtering extensions.
+
+### Earlier user messages for the summarizer
+
+Starting with the second compaction, the summarizer can check the previous summary against your earlier messages. `summarizerPriorUserMessageTokens` sets the estimated token budget for this reference section. The default is `24000`. Set it to `null` to turn it off.
+
+The extension considers every earlier user message on the active branch that Pi has already summarized, even if it did not fit in the last summary. Messages in the current span and messages omitted by context edits are excluded. For edited messages, the extension uses the replacement text. Saved excerpts and labeled descriptions apply only to the same revision.
+
+The extension selects messages newest first and skips any that do not fit. The summarizer sees them in conversation order, once per compaction. For a split turn, they go to the history request or, if there is no history request, to the request summarizing the beginning of the turn. The separate `verbatimUserMessageTokens` setting controls which messages the next agent receives.
 
 ### Retaining user messages
 
@@ -146,7 +156,7 @@ For consistent behavior across model providers, preset `thinkingLevel` values ra
 }
 ```
 
-Compaction measures each summarization request before sending it, counting the prompt contract, the previous summary, your focus text, the files-touched manifest, and the serialized conversation. When a request does not fit the model that would run it, the whole compaction is sent to `largeContextPreset` instead. When Pi splits an oversized turn into two summaries — one for earlier history, one for the beginning of that turn — both run on the same model.
+Compaction measures each request before sending it. The estimate includes the prompt contract, previous summary, earlier user messages, focus text, files-touched manifest and serialized conversation. If a request exceeds the selected model's capacity, the extension sends the whole compaction to `largeContextPreset`. When Pi splits an oversized turn, the same model summarizes both the earlier history and the beginning of the turn.
 
 This measures the summarization request, not the session. A long session usually produces a smaller request because compaction summarizes only the span being replaced. A configured `toolResultChars` limit can reduce it further, so a session larger than the summarizer's context window may still compact without rerouting.
 

@@ -38,6 +38,7 @@ export interface GroundedCompactionConfig {
     defaultPreset: string;
     largeContextPreset?: string;
     toolResultChars: number | null;
+    summarizerPriorUserMessageTokens: number | null;
     verbatimUserMessageTokens: number | null;
     verbatimUserMessageFlagChars: number;
     presets: Record<string, PresetConfig>;
@@ -94,6 +95,7 @@ export const DEFAULT_CONFIG: GroundedCompactionConfig = {
     includeFilesTouched: DEFAULT_INCLUDE_FILES_TOUCHED_SETTINGS,
     defaultPreset: CURRENT_PRESET_SENTINEL,
     toolResultChars: null,
+    summarizerPriorUserMessageTokens: 24_000,
     verbatimUserMessageTokens: null,
     verbatimUserMessageFlagChars: 8000,
     presets: {},
@@ -180,18 +182,25 @@ function parsePresets(value: JsonObject): GroundedCompactionConfig["presets"] {
     return presets;
 }
 
-function parseRetentionSettings(value: JsonObject): Pick<GroundedCompactionConfig, "verbatimUserMessageTokens" | "verbatimUserMessageFlagChars"> {
-    const verbatimUserMessageTokens = value.verbatimUserMessageTokens === undefined
-        ? DEFAULT_CONFIG.verbatimUserMessageTokens : value.verbatimUserMessageTokens;
-    if (verbatimUserMessageTokens !== null && !Check(PositiveSafeIntegerSchema, verbatimUserMessageTokens)) {
-        throw new Error("Invalid grounded-compaction config: verbatimUserMessageTokens must be null or a positive safe integer");
+function parseMessageBudget(value: JsonObject, key: "verbatimUserMessageTokens" | "summarizerPriorUserMessageTokens"): number | null {
+    const budget = value[key] === undefined ? DEFAULT_CONFIG[key] : value[key];
+    if (budget !== null && !Check(PositiveSafeIntegerSchema, budget)) {
+        throw new Error(`Invalid grounded-compaction config: ${key} must be null or a positive safe integer`);
     }
+    return budget;
+}
+
+function parseRetentionSettings(value: JsonObject) {
     const verbatimUserMessageFlagChars = value.verbatimUserMessageFlagChars === undefined
         ? DEFAULT_CONFIG.verbatimUserMessageFlagChars : value.verbatimUserMessageFlagChars;
     if (!Check(PositiveSafeIntegerSchema, verbatimUserMessageFlagChars)) {
         throw new Error("Invalid grounded-compaction config: verbatimUserMessageFlagChars must be a positive safe integer");
     }
-    return { verbatimUserMessageTokens, verbatimUserMessageFlagChars };
+    return {
+        verbatimUserMessageTokens: parseMessageBudget(value, "verbatimUserMessageTokens"),
+        summarizerPriorUserMessageTokens: parseMessageBudget(value, "summarizerPriorUserMessageTokens"),
+        verbatimUserMessageFlagChars,
+    };
 }
 
 function parsePresetName(value: JsonObject, key: "defaultPreset" | "largeContextPreset"): string | undefined {
@@ -208,7 +217,7 @@ export function parseConfig(value: unknown): GroundedCompactionConfig {
     if (!Check(JsonObjectSchema, value)) {
         throw new Error("Invalid grounded-compaction config: top-level value must be an object");
     }
-    const { verbatimUserMessageTokens, verbatimUserMessageFlagChars } = parseRetentionSettings(value);
+    const retention = parseRetentionSettings(value);
     const enforceCompactionMandatoryReading = value.enforceCompactionMandatoryReading === undefined ? false : value.enforceCompactionMandatoryReading;
     if (!Check(Type.Boolean(), enforceCompactionMandatoryReading)) {
         throw new Error("Invalid grounded-compaction config: enforceCompactionMandatoryReading must be a boolean");
@@ -255,8 +264,7 @@ export function parseConfig(value: unknown): GroundedCompactionConfig {
         includeFilesTouched,
         defaultPreset,
         toolResultChars,
-        verbatimUserMessageTokens,
-        verbatimUserMessageFlagChars,
+        ...retention,
         presets,
     };
     if (largeContextPreset) config.largeContextPreset = largeContextPreset;

@@ -59,10 +59,13 @@ describe("grounded-compaction parsing", () => {
 describe("grounded-compaction config", () => {
     it("accepts only positive safe retention budgets and flag thresholds", () => {
         assert.equal(parseConfig({}).verbatimUserMessageTokens, null);
+        assert.equal(parseConfig({}).summarizerPriorUserMessageTokens, 24_000);
+        assert.equal(parseConfig({ summarizerPriorUserMessageTokens: null }).summarizerPriorUserMessageTokens, null);
         assert.equal(parseConfig({}).verbatimUserMessageFlagChars, 8000);
         assert.equal(parseConfig({ verbatimUserMessageTokens: 64000 }).verbatimUserMessageTokens, 64000);
         for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "8000", false]) {
             assert.throws(() => parseConfig({ verbatimUserMessageTokens: value }), /verbatimUserMessageTokens/);
+            assert.throws(() => parseConfig({ summarizerPriorUserMessageTokens: value }), /summarizerPriorUserMessageTokens/);
             assert.throws(() => parseConfig({ verbatimUserMessageFlagChars: value }), /verbatimUserMessageFlagChars/);
         }
         assert.throws(() => parseConfig({ verbatimUserMessageFlagChars: null }), /verbatimUserMessageFlagChars/);

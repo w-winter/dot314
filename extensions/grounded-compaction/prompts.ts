@@ -222,6 +222,7 @@ export function buildSummaryUserPrompt(params: {
     promptContract: string;
     serializedConversation: string;
     previousSummary?: string;
+    priorUserMessages?: string;
     focusText?: string;
     filesTouchedLedger: FilesTouchedLedger;
     splitTurn?: boolean;
@@ -264,6 +265,8 @@ export function buildSummaryUserPrompt(params: {
             ].join("\n"),
         );
     }
+
+    if (params.priorUserMessages) sections.push(params.priorUserMessages);
 
     if (params.focusText) {
         sections.push(

@@ -2064,16 +2064,7 @@ describe("coordinator lazy portability orchestration", () => {
                     timestamp: 1,
                 } satisfies AssistantMessage;
             },
-            loadConfig: async () => ({
-                enforceCompactionMandatoryReading: false,
-                enforceBranchMandatoryReading: false,
-                includeFilesTouched: { inCompactionSummary: "off", inBranchSummary: "off" },
-                defaultPreset: "current",
-                toolResultChars: null,
-                verbatimUserMessageTokens: null,
-                verbatimUserMessageFlagChars: 8000,
-                presets: {},
-            }),
+            loadConfig: async () => parseConfig({ includeFilesTouched: "off" }),
             loadCompactionPrompt: async () => "Keep the checkpoint concise",
         };
         const groundedOpenSession: GroundedPortableSummarizerOpener = (request, signal) => {

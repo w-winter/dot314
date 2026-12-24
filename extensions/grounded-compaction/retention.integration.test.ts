@@ -148,7 +148,13 @@ it("retains exact revisions through real compaction, resume, forks and failed at
         const resumed = SessionManager.open(savedFile);
         session = await start(resumed);
         await session.prompt("Continue after resume");
+        const beforeResumedCompaction = requests.length;
         await session.compact();
+        const resumedInputs = JSON.stringify(requests.slice(beforeResumedCompaction));
+        assert.equal(resumedInputs.split("Review the parser").length - 1, 1);
+        assert.equal(resumedInputs.split("Continue after resume").length - 1, 1);
+        assert.ok(!resumedInputs.includes("Diagnostic detail"));
+        assert.ok(!resumedInputs.includes("Exact source revision"));
         await checkFiles(resumed);
         assert.equal(latest(resumed).entry.summary.split(instructions).length - 1, 1);
         const child = SessionManager.forkFrom(savedFile, dir, path.join(dir, "children"));

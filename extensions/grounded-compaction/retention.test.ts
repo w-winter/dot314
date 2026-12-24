@@ -14,7 +14,7 @@ import { estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai
 import { readGroundedRetentionRecord, readGroundedSummaryBody, type SavedRetentionDecision } from "../_shared/grounded-compaction-record.ts";
 import { executePreflightedSummaryBatch, preflightSummaryBatch, prepareSummaryBatch } from "./summary-execution.ts";
 import { createAssistantResponse, createModel, createContext, createDeps, createEvent, createTestConfig, messageEntry } from "./test/fixtures.ts";
-import { runGroundedCompaction } from "./index.ts";
+import { parseConfig, runGroundedCompaction } from "./index.ts";
 import { PromptExpansionWriter } from "../_shared/prompt-expansion.ts";
 import {
     captureRetentionSnapshot,
@@ -370,6 +370,96 @@ describe("grounded retention identity", () => {
         assert.ok(result.supplement.includes(latestText));
         session.appendContextEdit(latest, { content: latestText.replace("current task", "edited task") });
         assert.throws(() => prepare(session), /expansion/i);
+    });
+});
+
+describe("older user messages for the summarizer", () => {
+    it("uses earlier evidence once across a split, respecting edits and saved shortenings even with reader retention off", async () => {
+        const session = SessionManager.inMemory();
+        user(session, "Keep the finance review.");
+        const omitted = user(session, "Withdrawn instruction");
+        const replaced = user(session, "Outdated wording");
+        const paste = "No automatic approval.\n" + "Pasted output\n".repeat(800);
+        const excerpt = user(session, paste);
+        const log = user(session, "Diagnostic log");
+        const fresh = user(session, "Check the latest change.");
+        session.appendCompaction("Previous summary\n\nOld reader supplement", fresh, 100, {
+            groundedRetention: {
+                version: 1, summaryBody: "Previous summary", retainedEntryIds: [excerpt],
+                decisions: {
+                    [excerpt]: { contentHash: hashText(paste), action: "excerpt", ranges: [{ startLine: 1, endLine: 1 }] },
+                    [log]: { contentHash: hashText("Diagnostic log"), action: "reference", note: "The audit timed out." },
+                    [replaced]: { contentHash: hashText("Outdated wording"), action: "reference", note: "Stale note" },
+                },
+            },
+        });
+        session.appendContextEdit(omitted, null);
+        session.appendContextEdit(replaced, { content: "Use the corrected schedule." });
+        session.appendMessage(fauxAssistantMessage("Checked."));
+        user(session, "Explain the result.");
+        session.appendMessage(fauxAssistantMessage("Kept reply"));
+        user(session, "Still in context.");
+        const { event } = prepare(session);
+        const { ctx } = createContext([createModel()]);
+        const prompts: string[] = [];
+        const result = await runGroundedCompaction(event, { ...ctx, sessionManager: session }, createDeps({
+            loadConfig: async () => parseConfig({ includeFilesTouched: "off" }),
+            complete: async (_model, context) => {
+                prompts.push(JSON.stringify(context.messages));
+                return createAssistantResponse("Updated summary.");
+            },
+        }));
+        assert.ok(result && "compaction" in result);
+        assert.equal(prompts.length, 2);
+        const history = prompts.find(prompt => prompt.includes("Check the latest change."));
+        assert.ok(history);
+        assert.match(history, /Keep the finance review.*Use the corrected schedule.*No automatic approval.*generated description.*The audit timed out/);
+        const all = prompts.join("\n");
+        assert.doesNotMatch(all, /Withdrawn instruction|Outdated wording|Stale note|Pasted output|Diagnostic log|Old reader supplement|Exact source revision|Still in context/);
+        for (const phrase of ["Keep the finance review.", "Check the latest change.", "Explain the result."]) {
+            assert.equal(all.split(phrase).length - 1, 1, phrase);
+        }
+        assert.doesNotMatch(result.compaction.summary, /Keep the finance review|The audit timed out/);
+        assert.equal(result.compaction.details.groundedRetention, undefined);
+    });
+
+    it("budgets prior messages separately from the reader and includes them in capacity routing", async () => {
+        const session = SessionManager.inMemory();
+        user(session, "A".repeat(12_000));
+        user(session, "Prior constraint");
+        user(session, "B".repeat(12_000));
+        const fresh = user(session, "Fresh request");
+        session.appendCompaction("Earlier summary", fresh, 100);
+        session.appendMessage(fauxAssistantMessage("Kept reply"));
+        const { event } = prepare(session);
+        event.preparation.messagesToSummarize = event.preparation.turnPrefixMessages;
+        event.preparation.turnPrefixMessages = [];
+        event.preparation.isSplitTurn = false;
+        const small = createModel({ id: "small", contextWindow: 3_000 });
+        const large = createModel({ id: "large", contextWindow: 100_000 });
+        const { ctx } = createContext([small, large], large);
+        for (const budget of [null, 200, 4000]) {
+            const calls: string[] = [];
+            const result = await runGroundedCompaction(event, { ...ctx, sessionManager: session }, createDeps({
+                loadConfig: async () => parseConfig({
+                    summarizerPriorUserMessageTokens: budget, verbatimUserMessageTokens: 64_000,
+                    defaultPreset: "small", largeContextPreset: "large",
+                    presets: { small: { model: "anthropic/small" }, large: { model: "anthropic/large" } },
+                }),
+                complete: async (model, context) => {
+                    calls.push(model.id);
+                    const input = JSON.stringify(context.messages);
+                    assert.equal(input.includes("Prior constraint"), budget !== null);
+                    assert.equal(input.includes("BBBBBBBB"), budget === 4000);
+                    assert.ok(!input.includes("AAAAAAAA"));
+                    assert.equal(input.split("Fresh request").length - 1, 1);
+                    return createAssistantResponse(envelope([]));
+                },
+            }));
+            assert.ok(result && "compaction" in result);
+            assert.deepEqual(calls, [budget === 4000 ? "large" : "small"]);
+            assert.match(result.compaction.summary, /AAAAAAAA.*Prior constraint.*BBBBBBBB.*Fresh request/s);
+        }
     });
 });
 

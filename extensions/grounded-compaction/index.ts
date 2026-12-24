@@ -20,7 +20,7 @@ import { appendRequiredReading, requiredReadingRecord, RequiredReadingError, typ
 import { registerReadingGate } from "./reading-gate.ts";
 import {
     assertCompactionOwner, captureRetentionSnapshot, prepareRetentionSources, publishSelectedSidecars,
-    readPreparedSummaryBody, RetentionError, selectRetainedSupplement, serializeRetentionSpan,
+    readPreparedSummaryBody, RetentionError, selectPriorUserMessages, selectRetainedSupplement, serializeRetentionSpan,
     remainingContinuationTokens,
     type ContinuationTarget, type RetentionSnapshot, type RetentionSources,
 } from "./retention.ts";
@@ -599,6 +599,12 @@ export async function runGroundedCompaction(
             sessionEntries: ctx.sessionManager.getEntries(),
         }));
         const previousCompaction = projection.entries.map((entry) => entry.sourceEntry).findLast((entry) => entry.type === "compaction");
+        const priorBudget = config.summarizerPriorUserMessageTokens;
+        const priorUserMessages = previousCompaction && priorBudget !== null
+            ? selectPriorUserMessages(retention?.sources ?? prepareRetentionSources(
+                event, { branchEntries: event.branchEntries, projection }, config.verbatimUserMessageFlagChars,
+            ), priorBudget)
+            : undefined;
         const batch = prepareSummaryBatch({
             enforceMandatoryReading: config.enforceCompactionMandatoryReading,
             previousReading: config.enforceCompactionMandatoryReading && previousCompaction ? requiredReadingRecord(previousCompaction) : undefined,
@@ -607,6 +613,7 @@ export async function runGroundedCompaction(
             toolResultChars: config.toolResultChars,
             focusText: parsedInstructions.focusText,
             previousSummary,
+            priorUserMessages,
             filesTouchedLedger,
             retention: retention ? {
                 history: serializeRetentionSpan(retention.sources.history, retention.sources, config.toolResultChars),

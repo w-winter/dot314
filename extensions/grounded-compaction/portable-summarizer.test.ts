@@ -48,6 +48,7 @@ function createConfig(overrides: Partial<GroundedCompactionConfig> = {}): Ground
         },
         defaultPreset: "current",
         toolResultChars: null,
+        summarizerPriorUserMessageTokens: 24_000,
         verbatimUserMessageTokens: null,
         verbatimUserMessageFlagChars: 8000,
         presets: {},

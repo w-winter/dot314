@@ -6,6 +6,7 @@
         "inBranchSummary": "writer"
     },
     "toolResultChars": 2000,
+    "summarizerPriorUserMessageTokens": 24000,
     "verbatimUserMessageTokens": null,
     "verbatimUserMessageFlagChars": 8000,
     "defaultPreset": "default",
