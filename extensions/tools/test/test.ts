@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ExtensionAPI, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 
 type EventHandler = (event: unknown, ctx: TestContext) => Promise<void> | void;
 
@@ -46,7 +47,13 @@ async function loadToolsModule() {
 function createHarness(options: { allTools: string[]; activeTools: string[] }): Harness {
 	const eventHandlers = new Map<string, EventHandler>();
 	const setActiveToolsCalls: string[][] = [];
-	const allTools = options.allTools.map((name) => ({ name })) as ToolInfo[];
+	const allTools = options.allTools.map((name): ToolInfo => ({
+		name, description: name, parameters: Type.Object({}), exposure: "direct",
+		sourceInfo: {
+			path: name, scope: "user", origin: "package",
+			source: ["exec", "wait"].includes(name) ? "npm:@howaboua/pi-codex-conversion" : "builtin",
+		},
+	}));
 	let activeTools = [...options.activeTools];
 
 	const pi = {
@@ -121,6 +128,19 @@ test("V2 restore disables only explicitly disabled tools", async () => {
 
 	assert.deepEqual(harness.getActiveTools(), ["write", "caller_ping", "subagent_done"]);
 	assert.deepEqual(harness.setActiveToolsCalls, [["write", "caller_ping", "subagent_done"]]);
+});
+
+test("branch overrides leave Codex entry points to model activation and keep other tool choices", async () => {
+	const toolsModule = await loadToolsModule();
+	const harness = createHarness({ allTools: ["read", "write", "grep", "exec", "wait"], activeTools: ["read", "write"] });
+	toolsModule.default(harness.pi);
+	const ctx = createContext(() => [{
+		type: "custom", customType: "tools-config",
+		data: { version: 2, overrides: { exec: "enabled", wait: "enabled", write: "disabled", grep: "enabled" } },
+	}]);
+
+	await harness.eventHandlers.get("session_start")?.({}, ctx);
+	assert.deepEqual(harness.getActiveTools(), ["read", "grep"]);
 });
 
 test("legacy enabledTools snapshots do not disable newly available tools by omission", async () => {

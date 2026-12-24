@@ -3,7 +3,7 @@
  *
  * Provides a /tools command to enable/disable tools interactively.
  * Tool selection persists:
- * - Globally in $PI_CODING_AGENT_DIR/extensions/tools/tools.json or ~/.pi/agent/extensions/tools/tools.json
+ * - Globally in $PI_CODING_AGENT_DIR/extensions/tools/tools.json or ~/.pi/agent/extensions/tools/tools.json, except in managed subagents
  * - Per-session via session entries (for branch-specific overrides)
  *
  * Usage:
@@ -11,6 +11,7 @@
  * 2. Use /tools to open the tool selector
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -63,8 +64,16 @@ function toPersistedState(
 	};
 }
 
-function overridesToMap(config: ToolsConfigV2): Map<string, ToolOverride> {
-	return new Map(Object.entries(config.overrides));
+function overridesToMap(config: ToolsConfigV2, allTools: readonly ToolInfo[]): Map<string, ToolOverride> {
+	const overrides = new Map(Object.entries(config.overrides));
+	// Codex Conversion treats an already active exec/wait pair as a complete tool selection.
+	for (const { name, sourceInfo } of allTools) {
+		if ((name === "exec" || name === "wait") && overrides.get(name) === "enabled"
+			&& /^npm:@howaboua\/pi-codex-conversion(?:@|$)/.test(sourceInfo.source)) {
+			overrides.delete(name);
+		}
+	}
+	return overrides;
 }
 
 function updateToolOverride(
@@ -233,7 +242,7 @@ export default function toolsExtension(pi: ExtensionAPI) {
 	}
 
 	function persistState() {
-		saveGlobalConfig();
+		if (!process.env.PI_SUBAGENT_SESSION) saveGlobalConfig();
 		persistToSession();
 	}
 
@@ -247,7 +256,7 @@ export default function toolsExtension(pi: ExtensionAPI) {
 			loadGlobalConfig(baseActiveTools, availableTools) ??
 			EMPTY_TOOLS_CONFIG;
 
-		toolOverrides = overridesToMap(persistedConfig);
+		toolOverrides = overridesToMap(persistedConfig, allTools);
 		const desiredTools = applyOverrides(baseActiveTools, toolOverrides, allTools);
 
 		if (!sameToolMembership(desiredTools, currentActiveTools)) {
@@ -260,12 +269,8 @@ export default function toolsExtension(pi: ExtensionAPI) {
 		handler: async (_args, ctx) => {
 			allTools = pi.getAllTools();
 			const availableTools = getAvailableToolSet();
-			const baseActiveTools = stripPreviouslyAppliedOverrides(
-				new Set(pi.getActiveTools()),
-				toolOverrides,
-				availableTools,
-			);
-			const initialEffectiveTools = new Set(applyOverrides(baseActiveTools, toolOverrides, allTools));
+			const initialEffectiveTools = new Set(pi.getActiveTools());
+			const baseActiveTools = stripPreviouslyAppliedOverrides(initialEffectiveTools, toolOverrides, availableTools);
 
 			await ctx.ui.custom((tui, theme, _kb, done) => {
 				const items: SettingItem[] = allTools.map((tool) => ({
@@ -289,17 +294,18 @@ export default function toolsExtension(pi: ExtensionAPI) {
 					items,
 					Math.min(items.length + 2, 15),
 					getSettingsListTheme(),
-					(id, newValue) => {
+					// Keep the command context so subagents recognize a keypress as a manual change.
+					AsyncLocalStorage.bind((id: string, newValue: string) => {
 						const desiredEnabled = newValue === "enabled";
 						updateToolOverride(id, desiredEnabled, baseActiveTools, toolOverrides);
 
-						const desiredTools = applyOverrides(baseActiveTools, toolOverrides, allTools);
+						// Another extension may have changed the selection since startup. Toggle only this tool.
 						const currentActiveTools = new Set(pi.getActiveTools());
-						if (!sameToolMembership(desiredTools, currentActiveTools)) {
-							pi.setActiveTools(desiredTools);
-						}
+						if (desiredEnabled) currentActiveTools.add(id);
+						else currentActiveTools.delete(id);
+						pi.setActiveTools([...currentActiveTools]);
 						persistState();
-					},
+					}),
 					() => {
 						done(undefined);
 					},
