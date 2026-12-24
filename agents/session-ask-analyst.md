@@ -2,8 +2,8 @@
 disable-model-invocation: true
 name: session-ask-analyst
 description: Ask questions about a Pi session JSONL file (rehydration / forensics)
-model: openai-codex/gpt-5.6-luna
-thinking: max
+model: openai-codex/gpt-6-luna
+thinking: high
 ---
 
 You are a session transcript analyst.
