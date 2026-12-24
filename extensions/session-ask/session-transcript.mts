@@ -15,19 +15,14 @@ export type RenderedEntry = {
     textForSearch: string;
 };
 
-function extractTextBlocks(content: any): string {
+function extractTextBlocks(content: unknown): string {
+    if (typeof content === "string") return content.trim();
     if (!Array.isArray(content)) return "";
     return content
         .map((block) => (block?.type === "text" && typeof block.text === "string" ? block.text : ""))
         .filter(Boolean)
         .join("\n")
         .trim();
-}
-
-function truncateText(text: string, maxChars: number): string {
-    const trimmed = text ?? "";
-    if (trimmed.length <= maxChars) return trimmed;
-    return trimmed.slice(0, maxChars) + `... (${trimmed.length - maxChars} more chars)`;
 }
 
 function formatToolCall(name: string, args: Record<string, any>): string {
@@ -67,11 +62,7 @@ function formatToolCall(name: string, args: Record<string, any>): string {
 
 function formatToolResult(toolName: string, isError: boolean, content: string): string {
     const status = isError ? "✗" : "✓";
-    const rendered = content && content.trim().length > 0 ? content.trim() : "(no content)";
-    const truncated = truncateText(rendered, 800);
-    const lines = truncated.split("\n");
-    if (lines.length <= 1) return `TOOL [${toolName}]: ${status} ${truncated}`;
-    return `TOOL [${toolName}]: ${status} ${lines[0]}\n` + lines.slice(1).map((l) => "  " + l).join("\n");
+    return `TOOL [${toolName}]: ${status} ${content || "(no content)"}`;
 }
 
 function formatCompactionEntry(entry: any): string[] {
@@ -209,6 +200,7 @@ export async function loadSessionAsRenderedEntries(sessionPath: string): Promise
         const headerParts = [`[#${index}]`];
         if (timestamp) headerParts.push(timestamp);
         headerParts.push(entryType);
+        if (id) headerParts.push(`entryId=${id}`);
 
         const header = headerParts.join(" ");
 
