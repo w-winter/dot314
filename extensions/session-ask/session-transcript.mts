@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import { contentText, type ToolCall } from "@earendil-works/pi-ai";
+import type { ToolCall } from "@earendil-works/pi-ai";
 import {
     getLatestCompactionEntry, parseSessionEntries, SessionManager, sessionEntryToContextMessages,
     type ContextEditEntry, type ExtensionContext, type SessionEntry,
@@ -85,8 +85,8 @@ type Body = Pick<RenderedEntry, "role" | "text" | "tools" | "quotes"> & { label?
 
 function renderBody(source: SessionEntry, edit: ContextEditEntry | undefined): Body | undefined {
     if (edit?.replacement === null) return;
-    const body = (role: Role, text: string, label?: string, tools: string[] = []): Body =>
-        ({ role, text, label, tools, quotes: [text] });
+    const body = (role: Role, text: string, label?: string): Body =>
+        ({ role, text, label, tools: [], quotes: [text] });
     switch (source.type) {
         case "compaction": {
             const record = readGroundedRetentionRecord(source);
@@ -130,13 +130,14 @@ function renderBody(source: SessionEntry, edit: ContextEditEntry | undefined): B
         if (parts.length) return { role: message.role, text: parts.join("\n"), tools, quotes };
         return;
     }
-    const text = contentText(content);
+    const quotes = Array.isArray(content) ? content.flatMap(block => block.type === "text" ? [block.text] : []) : [content];
+    const text = quotes.join("\n");
     if (message.role === "toolResult") {
         const label = [message.toolName, message.toolCallId, message.isError ? "error" : "ok"].join(" ");
-        return body(message.role, text, label, [message.toolName]);
+        return { role: message.role, text, label, tools: [message.toolName], quotes };
     }
     if (!text) return;
-    return body(message.role, text, message.role === "custom" ? message.customType : undefined);
+    return { role: message.role, text, tools: [], quotes, label: message.role === "custom" ? message.customType : undefined };
 }
 
 function selectedLeaves(manager: Manager, entries: SessionEntry[], { scope = "branch", leafId }: TranscriptSelection) {

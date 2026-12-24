@@ -8,6 +8,14 @@ import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-coding-agent";
 
+const finance = { entryId: "ba5eba11", role: "user", quote: "Wait for finance." };
+function answer(text, evidence, uncertainties = []) {
+    const response = fauxAssistantMessage(fauxToolCall("session_answer", { answer: text, evidence, uncertainties }), { stopReason: "toolUse" });
+    response.usage.input = 25;
+    response.usage.totalTokens = 25;
+    return response;
+}
+
 async function analyst(t, reply, { headerType = "session", signal, history = [] } = {}) {
     const dir = await mkdtemp(join(tmpdir(), "session-ask-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -42,10 +50,13 @@ test("the registered analyst can find a compaction cue by Pi entry ID", async (t
         if (messages.length === 1) {
             return fauxAssistantMessage(fauxToolCall("session_search", { query: "ba5eba11" }), { stopReason: "toolUse" });
         }
-        return fauxAssistantMessage(messages.at(-1).content[0].text);
+        assert.match(messages.at(-1).content[0].text, /Wait for finance\./);
+        return answer("Wait for clearance.", [finance]);
     });
     assert.match(result.content[0].text, /Wait for finance\./);
     assert.ok(result.content[0].text.includes(`thinking=${effort}`));
+    assert.equal(result.usage.input, 25);
+    assert.equal(result.details.turns, 2);
 });
 
 test("the analyst can extract late evidence without sending the whole result to the model", async (t) => {
@@ -62,7 +73,8 @@ test("the analyst can extract late evidence without sending the whole result to 
             assert.ok(tools.some(tool => tool.name === "session_code"));
             return fauxAssistantMessage(fauxToolCall("session_code", { code }), { stopReason: "toolUse" });
         }
-        return fauxAssistantMessage(messages.at(-1).content[0].text);
+        assert.equal(messages.at(-1).content[0].text, '["c0ffee00"]');
+        return answer("The limit was zero.", [{ entryId: "c0ffee00", role: "toolResult", quote: "copyLimit=0" }]);
     }, { history });
     assert.match(result.content[0].text, /c0ffee00/);
     assert.doesNotMatch(result.content[0].text, /filler/);
@@ -75,7 +87,8 @@ test("analyst scripts cannot invoke the main agent's tools", async (t) => {
         }
         const reply = messages.at(-1);
         assert.ok(reply.isError);
-        return fauxAssistantMessage(reply.content[0].text);
+        assert.match(reply.content[0].text, /exec_command/);
+        return answer("", [], ["The script could not invoke exec_command."]);
     });
     assert.match(result.content[0].text, /exec_command/);
 });
@@ -95,7 +108,7 @@ test("search pages through the newest matching tool results and shows the matchi
         const query = { query: "rollout", role: "toolResult", tool: "exec", limit: 1 };
         if (messages.length > 1) {
             pages.push(messages.at(-1).content[0].text);
-            if (pages.length === 2) return fauxAssistantMessage("Checked both pages.");
+            if (pages.length === 2) return answer("Postponed.", [{ entryId: "22222222", role: "toolResult", quote: "rollout postponed." }]);
             query.cursor = Number(/nextCursor=(\d+)/.exec(pages[0])?.[1]);
         }
         return fauxAssistantMessage(fauxToolCall("session_search", query), { stopReason: "toolUse" });
@@ -125,12 +138,54 @@ test("analyst tools distinguish a grounded summary, custom message, and original
             fauxToolCall("session_search", { query: "cleared", role: "custom" }),
         ], { stopReason: "toolUse" });
         output = messages.slice(-2).map(m => m.content[0].text);
-        return fauxAssistantMessage("Inspected both sources.");
+        return answer("Payment cleared.", [{ entryId: "f1eef1ee", role: "custom", quote: "payment cleared." }]);
     }, { history });
     assert.match(output[0], /Earlier summary/);
     assert.match(output[0], /ba5eba11:reference/);
     assert.doesNotMatch(output[0], /stale copy|Wait for finance/);
     assert.match(output[1], /intercom_message.*Colleague: payment cleared/s);
+});
+
+test("rejects citations to another branch, incorrect roles, invented text and unsupported labels", async t => {
+    const history = [
+        { type: "message", id: "00000001", parentId: "ba5eba11", message: { role: "user", content: "Proceed now." } },
+        { type: "message", id: "00000002", parentId: "ba5eba11", message: { role: "assistant", content: [
+            { type: "text", text: "One part" }, { type: "text", text: "Another part" },
+        ] } },
+        { type: "message", id: "00000003", parentId: "00000002", message: { role: "user", content: [
+            { type: "text", text: "Not approved" }, { type: "text", text: "unless finance signs" },
+        ] } },
+    ];
+    const invalid = [
+        answer("Proceed.", [{ entryId: "00000001", role: "user", quote: "Proceed now." }]),
+        answer("Proceed.", [{ entryId: "ba5eba11", role: "assistant", quote: "Wait for finance." }]),
+        answer("Proceed.", [{ entryId: "ba5eba11", role: "user", quote: "Proceed now." }]),
+        answer("Proceed.", [{ entryId: "00000002", role: "assistant", quote: "One part\nAnother part" }]),
+        answer("Proceed.", [{ entryId: "00000003", role: "user", quote: "approved\nunless finance" }]),
+        answer("Proceed.", [{ entryId: "ba5eba11", role: "user", quote: "entryId=ba5eba11" }]),
+        answer("Proceed [#99999].", [finance]),
+        answer('The user said "Proceed immediately."', [finance]),
+        answer("Proceed.", []),
+    ];
+    const rejections = [];
+    const result = await analyst(t, messages => {
+        if (messages.length > 1) rejections.push(messages.at(-1).isError);
+        return invalid.shift() ?? answer('The user said "Wait for finance."', [finance]);
+    }, { history });
+    assert.ok(!result.isError);
+    assert.ok(!invalid.length && rejections.length && rejections.every(Boolean));
+    assert.match(result.content[0].text, /\[#2\].*ba5eba11.*user/);
+    assert.doesNotMatch(result.content[0].text, /Proceed|99999/);
+    assert.equal(result.details.evidence[0].quote, "Wait for finance.");
+});
+
+test("reports a gap explicitly and never accepts an unstructured answer as evidence", async t => {
+    const missing = await analyst(t, () => answer("", [], ["No approval appears in the selected branch."]));
+    assert.deepEqual(missing.details.evidence, []);
+    assert.match(missing.content[0].text, /No approval appears/);
+    const invented = await analyst(t, () => fauxAssistantMessage("Go ahead [#99999]."));
+    assert.equal(invented.isError, true);
+    assert.doesNotMatch(invented.content[0].text, /Go ahead|99999/);
 });
 
 test("an analyst provider failure is reported instead of returning an empty answer", async (t) => {
