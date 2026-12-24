@@ -14,7 +14,7 @@ Follow this three-step workflow:
 
 1. **Discover** candidate sessions with `session-index search` (keyword/phrase/OR) or `session-index list` (recent sessions by project, agent, or date without a keyword).
 2. **Inspect** candidate sessions with `session-index context` (pass `--role user` to skim prompts, or `--seq N --branch` to follow `parent_id` lineage and see alternative branch points).
-3. **Recover exact raw details only when needed** from the session's `source_path` with `session-view --include-tool-calls` or `session_ask`. Add `--include-tool-results` only when tool outputs are evidence.
+3. **Verify exact details in the source.** Use the hit's `agent` and `source_path` to choose a reader below. The index stores tool metadata and short error excerpts, so a search miss cannot rule out a match in tool output.
 
 ## Index storage and freshness
 
@@ -119,4 +119,10 @@ session-view --latest agy
 session-view --latest rp
 ```
 
-For targeted questions over a very large raw JSONL file without rendering the whole transcript, use `session_ask` with `sessionPath` set to the hit's `source_path`.
+For a targeted question, choose the reader by the session format, regardless of which model answered:
+
+- Pi (`pi`): Pass `source_path` as `sessionPath` to `session_ask`. Include the hit's `entry_id` in the question when available. The analyst can search the full text of recorded tool results.
+- Antigravity CLI (`agy`): Run `node ~/.pi/agent/scripts/agy-session-ask/cli.ts ask --path "<source_path>" "<question>"` to query the active conversation and its ancestors.
+- Claude Code (`claude`) and Codex CLI (`codex`): Use `session-view` on `source_path`. For tool evidence, add `--include-tool-calls --include-tool-results`.
+
+Use `seq` with `session-index context` and `line_no` to locate the record in the original file. Neither is a Pi entry ID. `--branch` follows the most recently recorded child at each fork after the selected message. Verify which branch applies and check later corrections before reporting a decision.
