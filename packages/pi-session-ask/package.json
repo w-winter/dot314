@@ -17,11 +17,11 @@
     "extensions": ["extensions/session-ask/index.ts"]
   },
   "dependencies": {
-    "just-bash": "^2.10.0"
+    "@earendil-works/pi-codemode": "^1.1.0"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": ">=0.84.0",
-    "@earendil-works/pi-coding-agent": ">=0.84.0",
+    "@earendil-works/pi-ai": ">=1.0.0",
+    "@earendil-works/pi-coding-agent": ">=1.0.0",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
@@ -32,6 +32,7 @@
   "dot314Prepack": {
     "copy": [
       { "from": "../../extensions/session-ask/index.ts", "to": "extensions/session-ask/index.ts" },
+      { "from": "../../extensions/session-ask/session-code.ts", "to": "extensions/session-ask/session-code.ts" },
       { "from": "../../extensions/session-ask/pcc-code-mode-bridge.ts", "to": "extensions/session-ask/pcc-code-mode-bridge.ts" },
       { "from": "../../extensions/session-ask/session-transcript.mts", "to": "extensions/session-ask/session-transcript.mts" },
       { "from": "../../extensions/session-ask/config.json.example", "to": "extensions/session-ask/config.json.example" },

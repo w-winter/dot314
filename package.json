@@ -59,6 +59,7 @@
     ]
   },
   "dependencies": {
+    "@earendil-works/pi-codemode": "^1.1.0",
     "@mariozechner/clipboard": "*",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "diff": "^7.0.0",

@@ -2,11 +2,11 @@
 
 A Pi extension that lets the agent or user ask questions about a Pi session JSONL file without loading that history into the current model context.
 
-Defaults to the **current session** (including the full pre-compaction history), but you can target any `.jsonl` session file.
+By default, the analyst reads the **current Pi session**, including pre-compaction entries. To ask about another session, pass the path to a JSONL file written by Pi. Run `/session` in Pi to find that path.
 
 `--path` and `sessionPath` support `~` and `~/...` (expanded to `$HOME`).
 
-It implements a small, isolated subagent loop directly in the extension and has no dependencies on other extensions or libraries.
+Requires Pi 1.0 or later. The analyst runs in isolation and uses Pi's model registry.
 
 ## Usage (defaults to current session)
 
@@ -61,16 +61,11 @@ You may want to disable it otherwise.
 
 The extension:
 1. Determines the session file (default: current session via `ctx.sessionManager.getSessionFile()`)
-2. Parses the JSONL and renders a stable, human-readable transcript with entry indices (`[#123] ...`)
-3. Runs an isolated model call with internal tools (for best `session_shell` policy enforcement, install `just-bash` >= 2):
-   - `session_meta` — session path / id / entry count
-   - `session_search` — substring / regex search over the rendered transcript
-   - `session_read` — read windows of entries by index
-   - `session_shell` — read-only just-bash analysis over virtual files:
-     - `/conversation.json` (structured rendered entries)
-     - `/transcript.txt` (plain rendered transcript)
-     - `/session.meta.json` (session metadata)
-4. Returns only the final answer (plus a few citations) to the user
+2. Labels each rendered entry with its `[#123]` index and Pi entry ID when available. Include the ID in your question to locate a message referenced by a compaction summary.
+3. Gives the isolated analyst tools to inspect session metadata, search the transcript and read entries by index. The analyst can also use `session_code` to filter or compare entries with JavaScript in Pi's Code Mode sandbox. Scripts can only read the selected transcript.
+4. Returns the analyst's answer and citations.
+
+Search and scripts can inspect the full text Pi recorded for tool results. `maxReadEntries` sets the page size for scripts and the maximum number of entries per read. `toolResultMaxChars` limits how much text each tool returns to the analyst.
 
 ## Configuration
 
@@ -81,7 +76,7 @@ Relevant fork-lineage option:
 
 Customizing the subagent:
 
-1) Configure models and thinking level directly in `config.json` (`sessionAskModels`, `thinkingLevel`)
+1) Set `sessionAskModels` and `thinkingLevel` in `config.json`. Session Ask selects the first model with configured authentication from the list, then considers the agent model and finally the current model. It uses the selected model's `thinkingLevel` if specified, otherwise the agent file's level or the default in `config.json`. Pi handles authentication and sends the request.
 
 2) Point at an agent definition in `~/.pi/agent/agents/` (recommended if you want to tune prompts without touching the ts file):
 - `agentName`: loads `~/.pi/agent/agents/<agentName>.md`

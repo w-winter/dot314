@@ -2,12 +2,18 @@
 
 Ask questions about a Pi session JSONL file (including pre-compaction history) without loading that history into your current model context.
 
+Use a Pi session file even when the model runs through Codex, Claude, or Antigravity. If a compaction summary names a Pi entry ID, include it in your question.
+
+The analyst can search recorded tool results and use JavaScript to compare entries. Session Ask uses Pi's Code Mode sandbox (`@earendil-works/pi-codemode`) to restrict scripts to the selected transcript. Only the script output goes back to the analyst.
+
 Provides:
 - `session_ask({ question, sessionPath? })`
 - `session_lineage({ sessionPath?, maxDepth? })`
 - Slash command wrapper: `/session-ask ...`
 
 ## Install
+
+Requires Pi 1.0 or later.
 
 From npm:
 

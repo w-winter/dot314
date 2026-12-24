@@ -2,6 +2,7 @@ import type {
     AgentToolResult,
     ExtensionAPI,
     ExtensionContext,
+    ExtensionToolContext,
     ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
@@ -12,7 +13,7 @@ const EXTENSION_TOOLS_REFRESH_CHANNEL = "@howaboua/pi-codex-conversion.extension
 
 interface CodeModeExecutionContext {
     toolCallId?: string;
-    extensionContext?: ExtensionContext;
+    extensionContext?: ExtensionToolContext;
     onUpdate?: (result: AgentToolResult<unknown>) => void;
     captureResult?: (result: AgentToolResult<unknown>) => void;
     refreshTrace?: () => void;
