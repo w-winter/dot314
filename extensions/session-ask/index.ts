@@ -23,7 +23,6 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { addUsage, answerTool, checkAnswer, formatAnswer, investigationInstructions } from "./answer.ts";
-import { createPccCodeModeToolRegistrar } from "./pcc-code-mode-bridge.ts";
 import {
     expandHomePath,
     getParentSessionChain,
@@ -554,7 +553,6 @@ const SESSION_ASK_CUSTOM_TYPE = "session_ask";
 
 
 export default function sessionAskExtension(pi: ExtensionAPI) {
-    const toolRegistrar = createPccCodeModeToolRegistrar(pi);
     const CONFIG = loadConfig();
 
     // Optionally ensure the agent sees a minimal fork note in the very first response after a fork/resume
@@ -582,7 +580,7 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
         return filtered.length === event.messages.length ? undefined : { messages: filtered };
     });
 
-    toolRegistrar.register({
+    pi.registerTool({
         name: "session_lineage",
         label: "Session Lineage",
         description:
@@ -622,9 +620,9 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
                 details: { sessionPath, parents },
             };
         },
-    }, 'await tools.session_lineage({ maxDepth: 50 })');
+    });
 
-    toolRegistrar.register({
+    pi.registerTool({
         name: "session_read",
         label: "Session Read",
         description: "Read a Pi message by entry ID, including pre-compaction history. For unknown IDs or questions spanning messages, use session_ask.",
@@ -643,9 +641,9 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
                 };
             }
         },
-    }, 'await tools.session_read({ entryId: "...", sessionPath?, scope?, leafId?, offset?, maxChars? })');
+    });
 
-    toolRegistrar.register({
+    pi.registerTool({
         name: "session_ask",
         label: "Session Ask",
         description: "Delegate a question about Pi session history to an isolated analyst. Returns a cited answer. For a known entry ID, prefer session_read.",
@@ -663,9 +661,7 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
                 isError: result.isError,
             };
         },
-    }, 'await tools.session_ask({ question: "...", sessionPath?, scope?, leafId? })');
-
-    pi.on("session_shutdown", () => toolRegistrar.unregister());
+    });
 
     pi.registerCommand("session-ask", {
         description: "Ask a question about the current session log (agentic session-view + isolated model call)",

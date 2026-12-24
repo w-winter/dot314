@@ -59,17 +59,17 @@ When the agent invokes these tools directly, the results return in that turn.
 
 From the Pi editor, run `/session-ask <question> [--path <file>] [--scope branch|compacted|all]`. The answer is displayed to you and filtered out of the agent's ongoing context, so paste any relevant parts into a message if you want the agent to use them in follow-ups.
 
-## Code and Notebook modes
+## Pi codemode and PCC notebooks
 
-When [pi-codex-conversion](https://github.com/IgorWarzocha/howaboua-agent-stuff/tree/main/pi/extensions/codex-conversion) is active in Code or Notebook mode, all three tools are also exposed inside `exec`:
+Call all three tools directly in Pi or from a `codemode` script. If you use [Pi Codex Conversion (PCC)](https://github.com/IgorWarzocha/howaboua-agent-stuff/tree/main/pi/extensions/codex-conversion), you can also call them from `exec` cells and shared notebook functions. Look up their names in `ALL_TOOLS`.
 
 ```javascript
-const message = await tools.session_read({ entryId: "ba5eba11", maxChars: 600 });
-const lineage = await tools.session_lineage({ maxDepth: 2 });
-const answer = await tools.session_ask({ question: "What did we decide about X?" });
+text(await tools.session_read({ entryId: "ba5eba11", maxChars: 600 }));
+text(await tools.session_lineage({ maxDepth: 2 }));
+text(await tools.session_ask({ question: "What did we decide about X?" }));
 ```
 
-`pi-codex-conversion` is optional. All three tools remain available as ordinary Pi tools.
+Scripts receive text on success. A failed or blocked call throws an error. If PCC reports a running cell during `session_ask`, call `wait` with its cell ID to collect the answer.
 
 ## How it works
 

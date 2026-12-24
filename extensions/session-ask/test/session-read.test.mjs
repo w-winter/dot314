@@ -6,11 +6,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { createEventBus, discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-coding-agent";
+import { discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const entry = fileURLToPath(new URL("../index.ts", import.meta.url));
-const events = createEventBus();
-const { extensions, errors } = await discoverAndLoadExtensions([entry], tmpdir(), tmpdir(), events);
+const { extensions, errors } = await discoverAndLoadExtensions([entry], tmpdir(), tmpdir());
 assert.deepEqual(errors, []);
 const read = extensions[0].tools.get("session_read")?.definition;
 const user = (session, content) => session.appendMessage({ role: "user", content, timestamp: Date.now() });
@@ -67,17 +66,15 @@ test("reads a saved parent by ID without modifying the JSONL or dropping Unicode
     assert.equal((await invoke(child, id, { sessionPath: path })).isError, true);
 });
 
-test("PCC reads bounded excerpts of a full exec argument without an analyst call", async () => {
+test("session_read returns bounded, contiguous excerpts of a full exec argument without an analyst call", async () => {
     const sessionManager = SessionManager.inMemory();
     const code = "x".repeat(9000) + "\nreturn 'evidence';";
     const entryId = sessionManager.appendMessage(fauxAssistantMessage(fauxToolCall("exec", { code })));
-    const tools = [];
-    events.emit("@howaboua/pi-codex-conversion.extension-code-mode-tools/v1", {
-        refreshGates: false, add(provider) { tools.push(...provider()); },
-    });
-    const pcc = tools.find(t => t.name === "session_read");
-    const result = await pcc.invoke({ entryId, maxChars: 200 }, { extensionContext: { sessionManager } }, new AbortController().signal);
-    assert.match(result, /nextOffset=200/);
-    assert.doesNotMatch(result, /evidence/);
-    assert.match((await invoke(sessionManager, entryId, { offset: 8950 })).content[0].text, /return 'evidence';/);
+    const first = (await invoke(sessionManager, entryId, { maxChars: 200 })).content[0].text;
+    assert.match(first, /nextOffset=200/);
+    assert.doesNotMatch(first, /evidence/);
+    const rest = (await invoke(sessionManager, entryId, { offset: 200, maxChars: code.length })).content[0].text;
+    assert.doesNotMatch(rest, /nextOffset/);
+    const body = text => text.slice(text.indexOf("\n") + 1);
+    assert.ok((body(first) + body(rest)).endsWith(code));
 });
