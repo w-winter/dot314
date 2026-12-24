@@ -204,6 +204,7 @@ export function expandHomePath(inputPath: string): string {
 
 export function readSessionHeaderFromJsonl(sessionPath: string): Static<typeof Header> | null {
     const resolved = expandHomePath(sessionPath);
+    if (!resolved.endsWith(".jsonl")) return null;
 
     try {
         const fd = fs.openSync(resolved, "r");
@@ -224,19 +225,14 @@ export function readSessionHeaderFromJsonl(sessionPath: string): Static<typeof H
     }
 }
 
-export function getParentSessionChain(sessionPath: string, maxDepth: number): string[] {
+export function getParentSessionChain(parentSession: string | undefined, maxDepth: number): string[] {
     const parents: string[] = [];
-    let currentPath = expandHomePath(sessionPath);
-
-    for (let i = 0; i < maxDepth; i += 1) {
-        const header = readSessionHeaderFromJsonl(currentPath);
-        const parent = header?.parentSession;
-        if (!parent) break;
-
-        const resolvedParent = expandHomePath(parent);
-        parents.push(resolvedParent);
-        currentPath = resolvedParent;
+    let parent = parentSession;
+    while (parent && parents.length < maxDepth) {
+        const resolved = expandHomePath(parent);
+        parents.push(resolved);
+        if (parents.length === maxDepth) break;
+        parent = readSessionHeaderFromJsonl(resolved)?.parentSession;
     }
-
     return parents;
 }

@@ -387,7 +387,7 @@ export async function loadPiSession(sessionPathRaw: string): Promise<LoadedPiSes
     return {
         sessionId: manager.getSessionId(),
         sessionPath,
-        parentSessions: getParentSessionChain(sessionPath, PI_PARENT_CHAIN_MAX_DEPTH),
+        parentSessions: getParentSessionChain(manager.getHeader()?.parentSession, PI_PARENT_CHAIN_MAX_DEPTH),
         renderedEntryCount: entries.length,
         transcript: entries.map(formatEntry).join("\n"),
     };

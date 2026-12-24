@@ -459,7 +459,7 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
                 return JSON.stringify(meta);
             case "session_lineage": {
                 if (!Check(lineageParams, input)) throw new Error("Invalid session_lineage arguments");
-                const parents = sessionPath ? getParentSessionChain(sessionPath, input.maxDepth ?? 50) : [];
+                const parents = getParentSessionChain(parentSession, input.maxDepth ?? 50);
                 return JSON.stringify({ parents });
             }
             case searchTool.name:
@@ -561,14 +561,10 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
     pi.on("before_agent_start", async (event, ctx) => {
         if (!CONFIG.injectForkHintSystemPrompt) return;
 
-        const currentSessionFile = ctx.sessionManager.getSessionFile?.();
-        if (!currentSessionFile) return;
-
-        const header = readSessionHeaderFromJsonl(currentSessionFile);
-        const parent = header?.parentSession;
+        const parent = ctx.sessionManager.getHeader()?.parentSession;
         if (!parent) return;
 
-        const parents = getParentSessionChain(currentSessionFile, 50);
+        const parents = getParentSessionChain(parent, 50);
         const ancestorCount = parents.length;
         const immediateParent = parents[0];
 
@@ -597,44 +593,22 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
         }),
 
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-            const sessionPath = (typeof (params as any)?.sessionPath === "string" && (params as any).sessionPath.trim())
-                ? expandHomePath(String((params as any).sessionPath))
-                : ctx.sessionManager.getSessionFile();
-
-            if (!sessionPath) {
+            const sessionPath = params.sessionPath ? expandHomePath(params.sessionPath) : ctx.sessionManager.getSessionFile();
+            const header = params.sessionPath ? readSessionHeaderFromJsonl(params.sessionPath) : ctx.sessionManager.getHeader();
+            if (!header) {
                 return {
-                    content: [{ type: "text", text: "Error: no session file available" }],
-                    details: { error: true },
-                    isError: true,
-                };
-            }
-
-            if (!sessionPath.endsWith(".jsonl")) {
-                return {
-                    content: [{ type: "text", text: `Error: invalid sessionPath (expected .jsonl): ${sessionPath}` }],
+                    content: [{ type: "text", text: "Error: no readable Pi session header" }],
                     details: { error: true, sessionPath },
                     isError: true,
                 };
             }
 
-            if (!fs.existsSync(sessionPath)) {
-                return {
-                    content: [{ type: "text", text: `Error: session file not found: ${sessionPath}` }],
-                    details: { error: true, sessionPath },
-                    isError: true,
-                };
-            }
-
-            const maxDepthRaw = (params as any)?.maxDepth;
-            const maxDepth = (typeof maxDepthRaw === "number" && Number.isFinite(maxDepthRaw))
-                ? Math.max(1, Math.min(50, Math.floor(maxDepthRaw)))
-                : 50;
-
-            const parents = getParentSessionChain(sessionPath, maxDepth);
+            const maxDepth = params.maxDepth ?? 50;
+            const parents = getParentSessionChain(header.parentSession, maxDepth);
             const generation = parents.length + 1;
 
             const lines = [
-                `Current: ${sessionPath}`,
+                `Current: ${sessionPath ?? header.id}`,
                 `Parents (maxDepth=${maxDepth}): ${parents.length}`,
                 `Generation: ${generation} (1 = root, ${generation} = current)`,
                 "",

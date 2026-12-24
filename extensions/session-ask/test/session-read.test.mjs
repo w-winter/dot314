@@ -56,7 +56,10 @@ test("reads a saved parent by ID without modifying the JSONL or dropping Unicode
     const source = [parent.getHeader(), ...parent.getEntries()].map(e => JSON.stringify(e)).join("\n");
     await writeFile(path, source);
     const child = SessionManager.inMemory(dir, { parentSession: path });
-    const result = await invoke(child, id, { sessionPath: path });
+    const lineage = extensions[0].tools.get("session_lineage").definition;
+    const ancestry = await lineage.execute("lineage", {}, undefined, undefined, { sessionManager: child });
+    assert.deepEqual(ancestry.details.parents, [path]);
+    const result = await invoke(child, id, { sessionPath: ancestry.details.parents[0] });
     assert.ok(result.content[0].text.includes("left\u2028middle\u2029right"));
     assert.equal((await invoke(child, stale, { sessionPath: path })).isError, true);
     assert.equal(await readFile(path, "utf8"), source);
