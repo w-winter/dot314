@@ -39,6 +39,16 @@ Add to `~/.pi/agent/settings.json` (or replace an existing unfiltered `git:githu
 }
 ```
 
+## Analyst configuration
+
+To customize the analyst, copy `config.json.example` to `config.json` beside `extensions/session-ask/index.ts` in the installed package. The default agent file is `~/.pi/agent/agents/session-ask-analyst.md`.
+
+Session Ask checks `sessionAskModels` in order, then the agent file's `model`. It selects the first registered model with authentication configured. If none qualifies, it uses the current session model.
+
+For reasoning effort, Session Ask uses the first available setting: `thinkingLevel` on the selected `sessionAskModels` entry, `thinking` in the agent file, or `thinkingLevel` in `config.json` (default `medium`).
+
+The analyst can search the full text of recorded tool results. `maxReadEntries` limits entries per read or script page (default `80`). `toolResultMaxChars` limits the text returned to the analyst per tool call (default `45000` characters).
+
 ## Code and Notebook modes
 
 [pi-codex-conversion](https://github.com/IgorWarzocha/howaboua-pi-stuff/tree/main/packages/pi-codex-conversion) exposes both tools inside `exec` when Code or Notebook Mode is active:
