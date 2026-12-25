@@ -1,18 +1,22 @@
-import { StringEnum } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
 
 import { roles, scopes, type RenderedEntry } from "./session-transcript.mts";
 
-export const scopeSchema = StringEnum(scopes, {
+export const scopeSchema = Type.Enum(scopes, {
+    type: "string",
     description: "branch (default) includes retired history. compacted: only retired entries. all: other branches too, only on explicit request.",
 });
-export const selectionFields = {
+export const sourceFields = {
     sessionPath: Type.Optional(Type.String({ description: "Pi JSONL file, e.g. a session_lineage parent. Default: current session." })),
+    atEntryId: Type.Optional(Type.String({ minLength: 1, description: "Include history through this entry, for example the parent's delegation point." })),
+};
+export const selectionFields = {
+    ...sourceFields,
     scope: Type.Optional(scopeSchema),
-    leafId: Type.Optional(Type.String({ description: "With scope all, select a specific branch by its leaf ID." })),
+    leafId: Type.Optional(Type.String({ description: "With scope all, select a branch by leaf ID. Use atEntryId instead for historical reads." })),
 };
 
-const DEFAULT_EXCERPT_CHARS = 4_000;
+export const DEFAULT_EXCERPT_CHARS = 4_000;
 const readFields = {
     entryId: Type.String({ minLength: 1, description: "Exact Pi entry ID, not a [#N] label." }),
     offset: Type.Optional(Type.Integer({ minimum: 0, description: "Start at this character offset (default 0)." })),
@@ -56,9 +60,9 @@ export const searchTool = {
     description: "Newest matching entries first, with an excerpt around the first match. Repeat the same query with nextCursor as cursor for older results.",
     parameters: Type.Object({
         query: Type.String({ minLength: 1, description: "Substring or regex in the body, or an exact entry ID" }),
-        mode: Type.Optional(StringEnum(["substring", "regex"] as const)),
+        mode: Type.Optional(Type.Enum(["substring", "regex"] as const, { type: "string" })),
         ignoreCase: Type.Optional(Type.Boolean({ description: "Default true" })),
-        role: Type.Optional(StringEnum(roles)),
+        role: Type.Optional(Type.Enum(roles, { type: "string" })),
         tool: Type.Optional(Type.String({ description: "Exact tool name for a call or result" })),
         limit: Type.Optional(Type.Integer({ minimum: 1 })),
         cursor: Type.Optional(Type.Integer({ minimum: 0 })),

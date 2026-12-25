@@ -11,12 +11,11 @@ import { discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-co
 const finance = { entryId: "ba5eba11", role: "user", quote: "Wait for finance." };
 function answer(text, evidence, uncertainties = []) {
     const response = fauxAssistantMessage(fauxToolCall("session_answer", { answer: text, evidence, uncertainties }), { stopReason: "toolUse" });
-    response.usage.input = 25;
-    response.usage.totalTokens = 25;
+    response.usage = { ...response.usage, input: 25, totalTokens: 25 };
     return response;
 }
 
-async function analyst(t, reply, { headerType = "session", signal, history = [] } = {}) {
+async function analyst(t, reply, { headerType = "session", signal, history = [], selection = {} } = {}) {
     const dir = await mkdtemp(join(tmpdir(), "session-ask-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, "session.jsonl");
@@ -40,8 +39,41 @@ async function analyst(t, reply, { headerType = "session", signal, history = [] 
             streamSimple: (_model, context, options) => ({ result: () => reply(context.messages, options, context.tools) }),
         },
     };
-    return tool.execute("ask", { question: "What did the user say in entry ba5eba11?", sessionPath: path }, signal, undefined, ctx);
+    return tool.execute("ask", { question: "What did the user say in entry ba5eba11?", sessionPath: path, ...selection }, signal, undefined, ctx);
 }
+
+test("the analyst investigates and verifies citations only through the specified parent entry", async t => {
+    const atEntryId = "22222222";
+    const history = [
+        { type: "context_edit", id: "11111111", parentId: finance.entryId, targetId: finance.entryId, replacement: { content: "Wait for legal." } },
+        { type: "custom", id: atEntryId, parentId: "11111111", customType: "subagent-run" },
+        { type: "context_edit", id: "33333333", parentId: atEntryId, targetId: finance.entryId, replacement: null },
+        { type: "message", id: "44444444", parentId: finance.entryId, message: { role: "user", content: "Proceed now." } },
+    ];
+    const result = await analyst(t, messages => {
+        if (messages.length === 1) {
+            assert.ok(messages[0].content[0].text.includes(atEntryId));
+            return fauxAssistantMessage(fauxToolCall("session_window", { startIndex: 1, limit: 10 }), { stopReason: "toolUse" });
+        }
+        if (messages.length === 3) {
+            const window = messages.at(-1).content[0].text;
+            assert.match(window, /Wait for legal/);
+            assert.doesNotMatch(window, /finance|Proceed/);
+            return answer("Wait for finance.", [finance]);
+        }
+        assert.equal(messages.at(-1).isError, true);
+        return answer("Wait for legal.", [{ ...finance, quote: "Wait for legal." }]);
+    }, { history, selection: { atEntryId } });
+    assert.equal(result.isError, false, result.content[0].text);
+    assert.equal(result.details.leafId, atEntryId);
+    assert.equal(result.details.evidence[0].leafId, atEntryId);
+
+    for (const selection of [{ atEntryId: "missing" }, { atEntryId, scope: "all" }, { atEntryId, leafId: "44444444" }]) {
+        const invalid = await analyst(t, () => assert.fail("unexpected model request"), { history, selection });
+        assert.equal(invalid.isError, true);
+        assert.match(invalid.content[0].text, /atEntryId/);
+    }
+});
 
 test("the registered analyst can find a compaction cue by Pi entry ID", async (t) => {
     let effort;

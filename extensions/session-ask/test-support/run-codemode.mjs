@@ -3,17 +3,30 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [sdk, ai, pcc] = process.argv.slice(2);
+const [sdk, ai, discovery, pcc] = process.argv.slice(2);
 const { createAgentSession, createCodemodeExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import(sdk);
 const { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } = await import(ai);
 const cwd = process.cwd();
 const agentDir = process.env.PI_CODING_AGENT_DIR;
 const mode = pcc ? "exec" : "codemode";
 const extension = resolve(import.meta.dirname, "../index.ts");
+const filterPages = [
+    "async function findRiver(sessionPath) {",
+    "    let cursor, pages = 0;",
+    "    const matches = [];",
+    "    do {",
+    "        const page = await tools.session_intent({ sessionPath, maxChars: 900, cursor });",
+    "        pages++;",
+    "        for (const m of page.messages) if (m.text.includes('river')) matches.push([m.entryId, pages]);",
+    "        cursor = page.nextCursor;",
+    "    } while (cursor);",
+    "    return matches;",
+    "}",
+].join("\n");
 if (pcc) {
     writeFileSync(join(agentDir, "pi-codex-conversion.json"), JSON.stringify({ scope: { mode: "all" }, notebook: { enabled: true } }));
     mkdirSync(".pi");
-    writeFileSync(".pi/notebook.ts", "async function readFromNotebook(entryId: string) { return await tools.session_read({ entryId }) }\n");
+    writeFileSync(".pi/notebook.ts", "async function readFromNotebook(entryId: string) { return await tools.session_read({ entryId }) }\n" + filterPages);
 }
 
 const faux = fauxProvider();
@@ -24,13 +37,25 @@ const settingsManager = SettingsManager.inMemory({
 }, { projectTrusted: true });
 const sessionManager = SessionManager.inMemory(cwd);
 const entryId = sessionManager.appendMessage({ role: "user", content: "blue river", timestamp: Date.now() });
+const parent = SessionManager.inMemory(cwd);
+const add = content => parent.appendMessage({ role: "user", content, timestamp: Date.now() });
+add("Start here");
+const match = add("Find the river crossing");
+for (let i = 0; i < 6; i++) add("unrelated material ".repeat(20));
+const body = "brief ".repeat(8500);
+parent.appendCompaction(body, match, 100);
+const sessionPath = join(cwd, "parent.jsonl");
+writeFileSync(sessionPath, [parent.getHeader(), ...parent.getEntries()].map(e => JSON.stringify(e)).join("\n"));
 const resourceLoader = new DefaultResourceLoader({
     cwd, agentDir, settingsManager,
     additionalExtensionPaths: pcc ? [pcc, extension] : [extension],
     extensionFactories: [
         ...(pcc ? [] : [createCodemodeExtension()]),
         pi => pi.on("tool_call", event => {
-            if (event.parentToolCallId && event.toolName === "session_read" && event.input.entryId === "denied") {
+            if (event.parentToolCallId && (
+                (event.toolName === "session_read" && event.input.entryId === "denied") ||
+                (event.toolName === "session_intent" && event.input.atEntryId === "denied")
+            )) {
                 return { block: true, reason: "Blocked by the test hook" };
             }
         }),
@@ -48,6 +73,39 @@ const done = fauxAssistantMessage("Done");
 const result = name => sessionManager.getBranch().findLast(e => e.message?.toolName === name)?.message;
 try {
     await session.bindExtensions({});
+    if (!pcc) {
+        faux.setResponses([call("session_intent", { sessionPath, maxChars: 900 }), done]);
+        await session.prompt("Read user messages directly.");
+        const direct = result("session_intent");
+        assert.ok(!direct.isError, contentText(direct.content));
+        assert.match(contentText(direct.content), /Start here/);
+        assert.match(contentText(direct.content), /nextCursor/);
+    }
+    const intentCode = [
+        pcc ? "" : filterPages,
+        "const sessionPath = " + JSON.stringify(sessionPath) + ";",
+        "const help = " + discovery + ";",
+        'const args = { sessionPath, part: "summary", maxChars: 45000 };',
+        "const first = await tools.session_intent(args);",
+        "const last = await tools.session_intent({ ...args, cursor: first.nextCursor });",
+        "const matches = await findRiver(sessionPath);",
+        'text("matches=" + JSON.stringify(matches));',
+        'text("summary=" + (first.text + last.text).length);',
+        'text("guidance=" + (help.includes("maxChars: 45000") && help.includes("cursor: nextCursor") && help.includes("emit only matches")));',
+        'try { await tools.session_intent({ atEntryId: "denied" }); } catch (e) { text(e.message); }',
+    ].join("\n");
+    faux.setResponses([call(mode, { code: intentCode }), done]);
+    await session.prompt("Find the river in the parent and check the length of its brief.");
+    const filtered = contentText(result(mode).content);
+    assert.ok(!result(mode).isError, filtered);
+    const matches = JSON.parse(/matches=(\[.*\])/.exec(filtered)[1]);
+    assert.deepEqual(matches.map(([id]) => id), [match]);
+    assert.ok(matches[0][1] > 1);
+    assert.ok(filtered.includes("summary=" + body.length), filtered);
+    assert.match(filtered, /guidance=true/);
+    assert.match(filtered, /Blocked by the test hook/);
+    assert.doesNotMatch(filtered, /unrelated material/);
+
     const code = [
         'const id = "' + entryId + '";',
         "text(await tools.session_read({ entryId: id }));",
@@ -73,16 +131,17 @@ try {
     assert.ok(reply.usage.totalTokens > 0);
 
     if (pcc) {
-        const analystDelayMs = 50;
+        // A zero deadline can fire before the nested call starts, which PCC treats as a stalled script.
+        const yieldMs = 50;
         const respond = async context => {
             if (getCurrentTools(context.messages).some(tool => tool.name === "session_answer")) {
-                await delay(analystDelayMs);
+                await delay(yieldMs);
                 return answer;
             }
             const cell = result("exec").details;
             return call("wait", { cell_id: cell.cellId });
         };
-        const slow = '// @exec: {"yield_time_ms": 0}\ntext(await tools.session_ask({ question: "What color?" }));';
+        const slow = `// @exec: {"yield_time_ms": ${yieldMs}}\ntext(await tools.session_ask({ question: "What color?" }));`;
         faux.setResponses([call("exec", { code: slow }), respond, respond, done]);
         await session.prompt("Wait for the analyst.");
         assert.equal(result("exec").details.status, "yielded");

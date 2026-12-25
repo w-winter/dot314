@@ -16,7 +16,7 @@ import { readGroundedRetentionRecord } from "../_shared/grounded-compaction-reco
 export const scopes = ["branch", "compacted", "all"] as const;
 export type Scope = typeof scopes[number];
 type Manager = ExtensionContext["sessionManager"];
-export type TranscriptSelection = { scope?: Scope; leafId?: string };
+export type TranscriptSelection = { scope?: Scope; leafId?: string; atEntryId?: string };
 
 export const roles = [
     "user", "assistant", "toolResult", "custom", "bashExecution", "compaction", "branch_summary",
@@ -83,7 +83,7 @@ function toolText(call: ToolCall, quotes: string[]): string {
 
 type Body = Pick<RenderedEntry, "role" | "text" | "tools" | "quotes"> & { label?: string };
 
-function renderBody(source: SessionEntry, edit: ContextEditEntry | undefined): Body | undefined {
+export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefined): Body | undefined {
     if (edit?.replacement === null) return;
     const body = (role: Role, text: string, label?: string): Body =>
         ({ role, text, label, tools: [], quotes: [text] });
@@ -140,7 +140,11 @@ function renderBody(source: SessionEntry, edit: ContextEditEntry | undefined): B
     return { role: message.role, text, tools: [], quotes, label: message.role === "custom" ? message.customType : undefined };
 }
 
-function selectedLeaves(manager: Manager, entries: SessionEntry[], { scope = "branch", leafId }: TranscriptSelection) {
+function selectedLeaves(manager: Manager, entries: SessionEntry[], { scope = "branch", leafId, atEntryId }: TranscriptSelection) {
+    if (atEntryId !== undefined) {
+        if (leafId !== undefined || scope === "all") throw new Error("Cannot combine atEntryId with leafId or scope all");
+        return [atEntryId];
+    }
     const current = manager.getLeafId();
     const leaves = new Set<string>();
     if (current) leaves.add(current);
@@ -153,6 +157,18 @@ function selectedLeaves(manager: Manager, entries: SessionEntry[], { scope = "br
     return [leafId];
 }
 
+/** Resolve edits and compaction only on the path through the requested entry, including that entry. */
+export function selectedPath(manager: Manager, atEntryId: string | null, signal?: AbortSignal) {
+    if (atEntryId !== null && !manager.getEntry(atEntryId)) throw new Error("Unknown atEntryId: " + atEntryId);
+    const branch = atEntryId === null ? [] : manager.getBranch(atEntryId);
+    const edits = new Map<string, ContextEditEntry>();
+    for (const entry of branch) {
+        signal?.throwIfAborted();
+        if (entry.type === "context_edit") edits.set(entry.targetId, entry);
+    }
+    return { branch, edits, checkpoint: getLatestCompactionEntry(branch) };
+}
+
 /** Select effective revisions on the requested paths. Shared revisions get one representative leaf, active first. */
 export function renderTranscript(manager: Manager, selection: TranscriptSelection, entryId?: string): RenderedEntry[] {
     const entries = manager.getEntries();
@@ -160,11 +176,8 @@ export function renderTranscript(manager: Manager, selection: TranscriptSelectio
     const rendered: RenderedEntry[] = [];
     const seen = new Set<string>();
     for (const leafId of selectedLeaves(manager, entries, selection)) {
-        const branch = manager.getBranch(leafId);
-        const checkpoint = getLatestCompactionEntry(branch);
+        const { branch, checkpoint, edits } = selectedPath(manager, leafId);
         const cut = checkpoint ? branch.findIndex(entry => entry.id === checkpoint.firstKeptEntryId) : 0;
-        const edits = new Map<string, ContextEditEntry>();
-        for (const entry of branch) if (entry.type === "context_edit") edits.set(entry.targetId, entry);
         for (const [i, source] of branch.entries()) {
             if (entryId !== undefined && source.id !== entryId) continue;
             const compacted = i < cut;

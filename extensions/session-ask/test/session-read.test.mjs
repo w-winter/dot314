@@ -50,6 +50,11 @@ test("reads a saved parent by ID without modifying the JSONL or dropping Unicode
     const parent = SessionManager.inMemory();
     const id = user(parent, "left\u2028middle\u2029right");
     const stale = user(parent, "Off branch");
+    parent.appendContextEdit(id, { content: "Revised request" });
+    parent.appendContextEdit(stale, null);
+    const kept = user(parent, "Kept");
+    const atEntryId = parent.appendCompaction("Checkpoint", kept, 100);
+    parent.appendContextEdit(id, { content: "Later correction" });
     parent.branch(id);
     parent.appendCustomMessageEntry("intercom", "Reviewed by finance", true);
     const source = [parent.getHeader(), ...parent.getEntries()].map(e => JSON.stringify(e)).join("\n");
@@ -61,6 +66,14 @@ test("reads a saved parent by ID without modifying the JSONL or dropping Unicode
     const result = await invoke(child, id, { sessionPath: ancestry.details.parents[0] });
     assert.ok(result.content[0].text.includes("left\u2028middle\u2029right"));
     assert.equal((await invoke(child, stale, { sessionPath: path })).isError, true);
+    const sourceAt = { sessionPath: path, atEntryId };
+    const historical = await invoke(child, id, { ...sourceAt, scope: "compacted" });
+    assert.match(historical.content[0].text, /Revised request/);
+    assert.equal((await invoke(child, kept, { ...sourceAt, scope: "compacted" })).isError, true);
+    assert.equal((await invoke(child, stale, sourceAt)).isError, true);
+    for (const conflict of [{ atEntryId: "unknown" }, { scope: "all" }, { leafId: parent.getLeafId() }]) {
+        assert.equal((await invoke(child, id, { ...sourceAt, ...conflict })).isError, true);
+    }
     assert.equal(await readFile(path, "utf8"), source);
     await writeFile(path, JSON.stringify({ type: "session_meta", id: "codex" }));
     assert.equal((await invoke(child, id, { sessionPath: path })).isError, true);

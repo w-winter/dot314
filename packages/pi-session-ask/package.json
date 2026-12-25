@@ -1,7 +1,7 @@
 {
   "name": "pi-session-ask",
   "version": "0.3.0",
-  "description": "Read messages from pre-compaction, parent-fork, or other Pi sessions by entry ID, or query them via an isolated analyst with verified citations",
+  "description": "Read user messages, compaction summaries, or exact entries from pre-compaction, parent, or other Pi sessions, or ask an isolated analyst for cited answers",
   "keywords": ["pi-package", "pi", "pi-coding-agent", "session", "compaction"],
   "license": "MIT",
   "repository": {
@@ -33,11 +33,14 @@
     "clean": ["extensions/session-ask/pcc-code-mode-bridge.ts"],
     "copy": [
       { "from": "../../extensions/session-ask/index.ts", "to": "extensions/session-ask/index.ts" },
+      { "from": "../../extensions/session-ask/intent.ts", "to": "extensions/session-ask/intent.ts" },
       { "from": "../../extensions/session-ask/session-code.ts", "to": "extensions/session-ask/session-code.ts" },
       { "from": "../../extensions/session-ask/answer.ts", "to": "extensions/session-ask/answer.ts" },
       { "from": "../../extensions/session-ask/retrieval.ts", "to": "extensions/session-ask/retrieval.ts" },
       { "from": "../../extensions/session-ask/session-transcript.mts", "to": "extensions/session-ask/session-transcript.mts" },
       { "from": "../../extensions/_shared/grounded-compaction-record.ts", "to": "extensions/_shared/grounded-compaction-record.ts" },
+      { "from": "../../extensions/_shared/prompt-expansion.ts", "to": "extensions/_shared/prompt-expansion.ts" },
+      { "from": "../../extensions/_shared/compaction-serialization.ts", "to": "extensions/_shared/compaction-serialization.ts" },
       { "from": "../../extensions/session-ask/config.json.example", "to": "extensions/session-ask/config.json.example" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]

@@ -1,4 +1,4 @@
-import { StringEnum, type ToolCall, type Usage } from "@earendil-works/pi-ai";
+import type { ToolCall, Usage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 
@@ -11,7 +11,7 @@ export const answerTool = {
         answer: Type.String({ description: "Concise conclusion without citations. The extension adds verified citations." }),
         evidence: Type.Array(Type.Object({
             entryId: Type.String({ minLength: 1 }),
-            role: StringEnum(roles),
+            role: Type.Enum(roles, { type: "string" }),
             quote: Type.String({ pattern: "\\S", description: "Short exact substring of one source block, without headers or ellipses." }),
             leafId: Type.Optional(Type.String({ description: "Copy the leaf ID when comparing branches." })),
         }, { additionalProperties: false })),

@@ -5,6 +5,9 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 
 const pcc = resolve(import.meta.dirname, "../../../npm/node_modules/@howaboua/pi-codex-conversion/dist/index.js");
+const globalRoot = execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim();
+const pi = join(globalRoot, "@earendil-works/pi-coding-agent");
+const installed = [join(pi, "dist/index.js"), join(pi, "node_modules/@earendil-works/pi-ai/dist/index.js")];
 
 function run(t, args) {
     const home = mkdtempSync(join(tmpdir(), "session-ask-codemode-"));
@@ -18,13 +21,15 @@ function run(t, args) {
 }
 
 test("native codemode runs Session Ask through Pi's nested tool hooks", t => {
-    run(t, ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai"]);
+    run(t, ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", 'await describeTool("session_intent")']);
 });
 
-test("PCC exec and notebook functions use Pi tools, including wait for a slow analyst", {
+test("installed Pi exposes session_intent in compact API discovery and returns structured pages", {
+    skip: !existsSync(installed[0]) && "Requires an installed Pi SDK",
+}, t => run(t, [...installed, 'await api("session_intent")']));
+
+test("PCC exec and notebooks filter intent pages and wait for a slow analyst", {
     skip: !existsSync(pcc) && "Requires an installed pi-codex-conversion",
 }, t => {
-    const globalRoot = execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim();
-    const pi = join(globalRoot, "@earendil-works/pi-coding-agent");
-    run(t, [join(pi, "dist/index.js"), join(pi, "node_modules/@earendil-works/pi-ai/dist/index.js"), pcc]);
+    run(t, [...installed, 'ALL_TOOLS.find(t => t.name === "session_intent").description', pcc]);
 });

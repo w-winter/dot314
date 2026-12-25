@@ -23,6 +23,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { addUsage, answerTool, checkAnswer, formatAnswer, investigationInstructions } from "./answer.ts";
+import { intentOutput, intentParameters, readIntentPage } from "./intent.ts";
 import {
     expandHomePath,
     getParentSessionChain,
@@ -415,16 +416,15 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
     const { manager, sessionPath } = await resolveSession(ctx.sessionManager, params.sessionPath, signal);
     const sessionId = manager.getSessionId();
     const parentSession = manager.getHeader()?.parentSession;
-    const { agent, model, selectedThinkingLevel } = selectAnalyst(ctx, config);
-
     const renderedEntries = renderTranscript(manager, params);
+    const { agent, model, selectedThinkingLevel } = selectAnalyst(ctx, config);
 
     const meta = {
         sessionPath,
         sessionId,
         parentSession,
         scope: params.scope ?? "branch",
-        leafId: params.leafId ?? manager.getLeafId(),
+        leafId: params.atEntryId ?? params.leafId ?? manager.getLeafId(),
         entryCount: renderedEntries.length,
         model: `${model.provider}/${model.id}`,
         thinkingLevel: selectedThinkingLevel,
@@ -502,7 +502,8 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
         role: "user",
         content: [{
             type: "text",
-            text: `## Question\n${question}\n\n## Session\n- File: ${sessionPath ?? "(in memory)"}\n- ID: ${sessionId}\n- Scope: ${meta.scope}`,
+            text: `## Question\n${question}\n\n## Session\n- File: ${sessionPath ?? "(in memory)"}\n- ID: ${sessionId}\n- Scope: ${meta.scope}` +
+                (meta.scope === "all" && !params.leafId ? "" : `\n- Through entry: ${meta.leafId ?? "(empty)"}`),
         }],
         timestamp: Date.now(),
     };
@@ -571,7 +572,7 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
             "# Fork lineage (extension hint)\n" +
             `Ancestors: ${ancestorCount}. ` +
             (immediateParent ? `Parent: ${immediateParent}. ` : "") +
-            "Do not guess; call session_lineage({ maxDepth: 50 }) when asked.";
+            "Use session_lineage for ancestor paths. For parent requests or a summary, pass the parent sessionPath and any delegation atEntryId to session_intent.";
     });
 
     // Keep session-ask outputs out of the model context by default (this is a user-facing diagnostic)
@@ -584,7 +585,7 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
         name: "session_lineage",
         label: "Session Lineage",
         description:
-            "List parent and ancestor session paths for session_read or session_ask.",
+            "List parent and ancestor session paths for session_intent, session_read or session_ask.",
         parameters: Type.Object({
             sessionPath: Type.Optional(Type.String({ description: "Optional explicit path to a .jsonl session file" })),
             maxDepth: Type.Optional(Type.Integer({ description: "Max parent depth", minimum: 1, maximum: 50 })),
@@ -619,6 +620,24 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
                 content: [{ type: "text", text: lines.join("\n") }],
                 details: { sessionPath, parents },
             };
+        },
+    });
+
+    pi.registerTool({
+        name: "session_intent",
+        label: "Session Intent",
+        description: `Read user messages or the latest compaction summary; scripts can set maxChars: ${CONFIG.toolResultMaxChars}, loop with cursor: nextCursor, and emit only matches. Use session_read to expand shortened messages.`,
+        parameters: intentParameters(CONFIG.toolResultMaxChars),
+        outputSchema: intentOutput,
+        async execute(_id, params, signal, _onUpdate, ctx) {
+            try {
+                const { manager } = await resolveSession(ctx.sessionManager, params.sessionPath, signal);
+                const { text, page } = readIntentPage(manager, params, CONFIG.toolResultMaxChars, signal);
+                return { content: [{ type: "text", text }], structuredContent: page, details: undefined };
+            } catch (error) {
+                const text = "Error reading session intent: " + (error instanceof Error ? error.message : String(error));
+                return { content: [{ type: "text", text }], details: undefined, isError: true };
+            }
         },
     });
 
