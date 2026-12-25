@@ -147,6 +147,25 @@ try {
         assert.equal(result("exec").details.status, "yielded");
         assert.match(contentText(result("wait").content), /Blue\.[\s\S]*blue river/);
     }
+
+    // Abort after session_intent has started walking the history, so Pi's own preflight cannot stop the call.
+    let aborted;
+    let cancelled;
+    const getBranch = sessionManager.getBranch.bind(sessionManager);
+    sessionManager.getBranch = fromId => {
+        if (fromId === entryId) aborted ??= session.abort();
+        return getBranch(fromId);
+    };
+    session.subscribe(event => {
+        if (event.type === "tool_execution_end" && event.toolName === "session_intent") cancelled = event;
+    });
+    faux.setResponses([call(mode, { code: "text(await tools.session_intent({ atEntryId: " + JSON.stringify(entryId) + " }));" })]);
+    await session.prompt("Cancel while reading.");
+    await aborted;
+    assert.ok(aborted && cancelled?.parentToolCallId);
+    assert.equal(cancelled.isError, true);
+    assert.match(contentText(cancelled.result.content), /Error reading session intent: .*abort/i);
+    assert.equal(cancelled.result.structuredContent, undefined);
 } finally {
     session.dispose();
 }
