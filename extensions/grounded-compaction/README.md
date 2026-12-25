@@ -31,7 +31,7 @@ For background on Pi's compaction lifecycle, see the [compaction docs](https://g
 - Examples: `compaction-prompt.md.example`, `branch-summary-prompt.md.example`
 
 > [!WARNING]
-> The default **Retrieval cues** section assumes the next agent can search past messages. The example prompt names `session_read` and `session_ask` from [Session Ask](https://www.npmjs.com/package/pi-session-ask). If you don't use that extension, adapt the cues to your history search tool. If the agent cannot search past messages, ask the summarizer to include the supporting evidence instead.
+> The default **Retrieval cues** section assumes the next agent can search past messages. The example prompt names `session_entries` and `session_ask` from [Session Ask](https://www.npmjs.com/package/pi-session-ask) 0.4.0 or later. If you use another version or history search tool, adapt the cues to match. If the agent cannot search past messages, ask the summarizer to include the supporting evidence instead.
 >
 > To override the default prompt, edit `compaction-prompt.md` beside `index.ts`. If it is blank or missing, start with a copy of `compaction-prompt.md.example`.
 
