@@ -27,15 +27,13 @@ import { intentOutput, intentParameters, readIntentPage } from "./intent.ts";
 import {
     expandHomePath,
     getParentSessionChain,
-    formatEntry,
-    renderTranscript,
     resolveSession,
     type Scope,
     type TranscriptSelection,
     readSessionHeaderFromJsonl,
 } from "./session-transcript.mts";
 import { runSessionCode, sessionCodeTool } from "./session-code.ts";
-import { analystReadTool, readEntry, scopeSchema, searchEntries, searchTool, selectionFields, sessionReadParams, windowTool } from "./retrieval.ts";
+import { entriesOutput, entriesParameters, entryRequest, formatEntries, readEntryPage, scopeSchema, selectionFields, selectTranscript } from "./retrieval.ts";
 
 const VALID_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -81,10 +79,10 @@ type ExtensionConfig = {
     /** Max number of concurrent tool calls per turn */
     toolCallConcurrency: number;
 
-    /** Max search results returned by session_search */
+    /** Max matches per session_entries search page */
     maxSearchResults: number;
 
-    /** Max entries per session_window or script page */
+    /** Max entries per session_entries scan page */
     maxReadEntries: number;
 };
 
@@ -416,7 +414,9 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
     const { manager, sessionPath } = await resolveSession(ctx.sessionManager, params.sessionPath, signal);
     const sessionId = manager.getSessionId();
     const parentSession = manager.getHeader()?.parentSession;
-    const renderedEntries = renderTranscript(manager, params);
+    const selection: TranscriptSelection = { scope: params.scope, leafId: params.leafId, atEntryId: params.atEntryId };
+    const transcript = selectTranscript(manager, selection, signal);
+    const entryCount = transcript.entriesFor().length;
     const { agent, model, selectedThinkingLevel } = selectAnalyst(ctx, config);
 
     const meta = {
@@ -425,62 +425,19 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
         parentSession,
         scope: params.scope ?? "branch",
         leafId: params.atEntryId ?? params.leafId ?? manager.getLeafId(),
-        entryCount: renderedEntries.length,
+        entryCount,
         model: `${model.provider}/${model.id}`,
         thinkingLevel: selectedThinkingLevel,
     };
 
-    const lineageParams = Type.Object({
-        maxDepth: Type.Optional(Type.Integer({ description: "Max parent depth", minimum: 1, maximum: 50 })),
-    });
-    const tools: Tool[] = [
-        {
-            name: "session_meta",
-            description: "Return basic metadata for the loaded session (path/id/count).",
-            parameters: Type.Object({}),
-        },
-        {
-            name: "session_lineage",
-            description: "List the paths of this session's ancestors, parent first.",
-            parameters: lineageParams,
-        },
-        searchTool,
-        analystReadTool,
-        windowTool,
-        sessionCodeTool,
-        answerTool,
-    ];
+    const codeTool = sessionCodeTool(config.toolResultMaxChars);
+    const tools: Tool[] = [codeTool, answerTool];
 
     async function callTool(tc: ToolCall): Promise<string> {
-        const input = tc.arguments;
-        switch (tc.name) {
-            case "session_meta":
-                return JSON.stringify(meta);
-            case "session_lineage": {
-                if (!Check(lineageParams, input)) throw new Error("Invalid session_lineage arguments");
-                const parents = getParentSessionChain(parentSession, input.maxDepth ?? 50);
-                return JSON.stringify({ parents });
-            }
-            case searchTool.name:
-                if (!Check(searchTool.parameters, input)) throw new Error("Invalid session_search arguments");
-                return searchEntries(renderedEntries, input, config);
-            case analystReadTool.name:
-                if (!Check(analystReadTool.parameters, input)) throw new Error("Invalid session_read arguments");
-                return readEntry(renderedEntries, input, config.toolResultMaxChars);
-            case windowTool.name: {
-                if (!Check(windowTool.parameters, input)) throw new Error("Invalid session_window arguments");
-                const start = renderedEntries.findIndex(entry => entry.index >= input.startIndex);
-                const limit = Math.min(config.maxReadEntries, input.limit);
-                return start < 0 ? "No entries in this window." : renderedEntries.slice(start, start + limit).map(formatEntry).join("\n");
-            }
-            case sessionCodeTool.name:
-                if (!Check(sessionCodeTool.parameters, input)) throw new Error("session_code requires JavaScript source in code");
-                return runSessionCode(input.code, renderedEntries, config.maxReadEntries, signal);
-            case answerTool.name:
-                throw new Error("Call session_answer alone after inspecting the evidence.");
-            default:
-                throw new Error("Unknown session tool: " + tc.name);
-        }
+        if (tc.name === answerTool.name) throw new Error("Call session_answer alone after inspecting the evidence.");
+        if (tc.name !== codeTool.name) throw new Error("Unknown session tool: " + tc.name);
+        if (!Check(codeTool.parameters, tc.arguments)) throw new Error("codemode requires JavaScript source in code");
+        return runSessionCode(tc.arguments.code, transcript, config, signal);
     }
 
     async function toolReply(tc: ToolCall): Promise<ToolResultMessage> {
@@ -502,7 +459,8 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
         role: "user",
         content: [{
             type: "text",
-            text: `## Question\n${question}\n\n## Session\n- File: ${sessionPath ?? "(in memory)"}\n- ID: ${sessionId}\n- Scope: ${meta.scope}` +
+            text: `## Question\n${question}\n\n## Session\n- File: ${sessionPath ?? "(in memory)"}\n- ID: ${sessionId}\n- Scope: ${meta.scope}\n- Entries: ${meta.entryCount}` +
+                (parentSession ? `\n- Parent: ${parentSession}` : "") +
                 (meta.scope === "all" && !params.leafId ? "" : `\n- Through entry: ${meta.leafId ?? "(empty)"}`),
         }],
         timestamp: Date.now(),
@@ -530,7 +488,7 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
         if (toolCalls.length === 0) throw new Error("The analyst stopped without a verified session_answer.");
         messages.push(response);
         if (toolCalls.length === 1 && toolCalls[0].name === answerTool.name) {
-            const checked = checkAnswer(toolCalls[0], renderedEntries);
+            const checked = checkAnswer(toolCalls[0], transcript);
             if ("error" in checked) {
                 messages.push({
                     role: "toolResult", toolCallId: toolCalls[0].id, toolName: answerTool.name,
@@ -585,7 +543,7 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
         name: "session_lineage",
         label: "Session Lineage",
         description:
-            "List parent and ancestor session paths for session_intent, session_read or session_ask.",
+            "List parent and ancestor session paths for session_intent, session_entries or session_ask.",
         parameters: Type.Object({
             sessionPath: Type.Optional(Type.String({ description: "Optional explicit path to a .jsonl session file" })),
             maxDepth: Type.Optional(Type.Integer({ description: "Max parent depth", minimum: 1, maximum: 50 })),
@@ -626,7 +584,8 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
     pi.registerTool({
         name: "session_intent",
         label: "Session Intent",
-        description: `Read user messages or the latest compaction summary; scripts can set maxChars: ${CONFIG.toolResultMaxChars}, loop with cursor: nextCursor, and emit only matches. Use session_read to expand shortened messages.`,
+        description: `Read user messages (with precedingAssistantEntryId) or the latest compaction summary. Scripts: maxChars: ${CONFIG.toolResultMaxChars}, cursor: nextCursor, emit only matches. ` +
+            "Use session_entries with the same sessionPath, atEntryId, and entryId for shortened messages or to check precedingAssistantEntryId. Proximity does not establish a reply.",
         parameters: intentParameters(CONFIG.toolResultMaxChars),
         outputSchema: intentOutput,
         async execute(_id, params, signal, _onUpdate, ctx) {
@@ -642,21 +601,24 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
     });
 
     pi.registerTool({
-        name: "session_read",
-        label: "Session Read",
-        description: "Read a Pi message by entry ID, including pre-compaction history. For unknown IDs or questions spanning messages, use session_ask.",
-        parameters: sessionReadParams,
+        name: "session_entries",
+        label: "Session Entries",
+        description: "Read one entry by entryId, search by query, or scan from newest (or fromEntryId). Pass cursor: nextCursor for more entries, offset: nextOffset for more text. " +
+            "For dialogue use roles: ['user','assistant'], includeToolCalls: false. Scripts can set maxChars: " + CONFIG.toolResultMaxChars + " and emit only matches.",
+        parameters: entriesParameters,
+        outputSchema: entriesOutput,
         async execute(_id, params, signal, _onUpdate, ctx) {
             try {
-                const { manager, sessionPath } = await resolveSession(ctx.sessionManager, params.sessionPath, signal);
-                const entries = renderTranscript(manager, params, params.entryId);
-                const text = readEntry(entries, params, CONFIG.toolResultMaxChars);
-                return { content: [{ type: "text", text }], details: { sessionPath, entryId: params.entryId } };
+                const { sessionPath, scope, leafId, atEntryId, ...query } = params;
+                const request = entryRequest(query);
+                const { manager } = await resolveSession(ctx.sessionManager, sessionPath, signal);
+                const transcript = selectTranscript(manager, { scope, leafId, atEntryId }, signal, request);
+                const page = readEntryPage(transcript, request, CONFIG, signal);
+                return { content: [{ type: "text", text: formatEntries(page) }], structuredContent: page, details: undefined };
             } catch (error) {
                 return {
                     content: [{ type: "text", text: "Error: " + (error instanceof Error ? error.message : String(error)) }],
-                    details: { error: true, entryId: params.entryId },
-                    isError: true,
+                    details: { error: true, entryId: params.entryId }, isError: true,
                 };
             }
         },
@@ -665,7 +627,7 @@ export default function sessionAskExtension(pi: ExtensionAPI) {
     pi.registerTool({
         name: "session_ask",
         label: "Session Ask",
-        description: "Delegate a question about Pi session history to an isolated analyst. Returns a cited answer. For a known entry ID, prefer session_read.",
+        description: "Delegate a question about Pi session history to an isolated analyst. Returns a cited answer. For exact text or scriptable searches, use session_entries.",
         parameters: Type.Object({
             question: Type.String({ description: "Question to answer about the session" }),
             ...selectionFields,

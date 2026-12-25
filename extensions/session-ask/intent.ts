@@ -5,10 +5,9 @@ import { Check } from "typebox/value";
 import { moveBeforeSplitSurrogate } from "../_shared/compaction-serialization.ts";
 import { readGroundedSummaryBody } from "../_shared/grounded-compaction-record.ts";
 import { readPromptExpansion } from "../_shared/prompt-expansion.ts";
-import { DEFAULT_EXCERPT_CHARS, sourceFields } from "./retrieval.ts";
+import { DEFAULT_EXCERPT_CHARS, DEFAULT_PAGE_CHARS, fit, requireSpace, sourceFields } from "./retrieval.ts";
 import { renderBody, selectedPath } from "./session-transcript.mts";
 
-const DEFAULT_PAGE_CHARS = 12_000;
 const parts = ["messages", "summary"] as const;
 
 export function intentParameters(ceiling: number) {
@@ -25,7 +24,8 @@ export function intentParameters(ceiling: number) {
 }
 
 const userItem = Type.Object({
-    entryId: Type.String(), timestamp: Type.String(), text: Type.String(), truncated: Type.Boolean(),
+    entryId: Type.String(), precedingAssistantEntryId: Type.Union([Type.String(), Type.Null()]),
+    timestamp: Type.String(), text: Type.String(), truncated: Type.Boolean(),
 });
 const sourceFieldsOut = { sessionId: Type.String(), atEntryId: Type.Union([Type.String(), Type.Null()]) };
 const nextCursor = Type.Optional(Type.String());
@@ -70,7 +70,7 @@ function decodeCursor(cursor: string, sessionId: string, part: Page["part"], atE
     return { endpoint, position };
 }
 
-function projectUser(entryId: string, timestamp: string, text: string): UserItem {
+function projectUser(entryId: string, timestamp: string, text: string): Omit<UserItem, "precedingAssistantEntryId"> {
     let expansion;
     try {
         expansion = readPromptExpansion(text);
@@ -94,18 +94,24 @@ function projectUser(entryId: string, timestamp: string, text: string): UserItem
 
 function userMessages({ branch, edits }: ReturnType<typeof selectedPath>, signal?: AbortSignal) {
     const items: UserItem[] = [];
+    let precedingAssistantEntryId: string | null = null;
     for (const entry of branch) {
         signal?.throwIfAborted();
-        if (entry.type !== "message" || entry.message.role !== "user") continue;
-        const body = renderBody(entry, edits.get(entry.id));
-        if (body) items.push(projectUser(entry.id, entry.timestamp, body.text));
+        if (entry.type !== "message") continue;
+        if (entry.message.role === "assistant") {
+            if (renderBody(entry, edits.get(entry.id), false)?.text.trim()) precedingAssistantEntryId = entry.id;
+        } else if (entry.message.role === "user") {
+            const body = renderBody(entry, edits.get(entry.id));
+            if (body) items.push({ ...projectUser(entry.id, entry.timestamp, body.text), precedingAssistantEntryId });
+        }
     }
     return items;
 }
 
 function formatItem(item: UserItem, opening = false) {
-    const recovery = item.truncated ? " [shortened; session_read from offset=0, follow nextOffset]" : "";
-    return "\n\n" + (opening ? "Opening preview" : "User") + " entryId=" + item.entryId + " " + item.timestamp + recovery + "\n" + item.text;
+    const previous = item.precedingAssistantEntryId ? " precedingAssistantEntryId=" + item.precedingAssistantEntryId : "";
+    const recovery = item.truncated ? " [shortened; session_entries by entryId, follow nextOffset]" : "";
+    return "\n\n" + (opening ? "Opening preview" : "User") + " entryId=" + item.entryId + previous + " " + item.timestamp + recovery + "\n" + item.text;
 }
 
 function formatPage(page: Page) {
@@ -119,24 +125,6 @@ function formatPage(page: Page) {
 
 function pageSize(page: Page) {
     return Math.max(formatPage(page).length, JSON.stringify(page).length);
-}
-
-function requireSpace(limit: number, minimum: number) {
-    if (minimum > limit) throw new Error("Page needs at least " + minimum + " characters. Increase maxChars.");
-}
-
-// Search only the one oversized item or summary slice, never the accumulated message array.
-function fit<T>(maximum: number, candidate: (length: number) => T, fits: (value: T) => boolean): T {
-    const full = candidate(maximum);
-    if (fits(full)) return full;
-    let low = 1;
-    let high = maximum;
-    while (high - low > 1) {
-        const middle = Math.floor((low + high) / 2);
-        if (fits(candidate(middle))) low = middle;
-        else high = middle;
-    }
-    return candidate(low);
 }
 
 function summaryPage(source: Source, summaryEntryId: string, body: string, offset: number, limit: number): Page {

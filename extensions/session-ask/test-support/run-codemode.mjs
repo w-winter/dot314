@@ -26,7 +26,7 @@ const filterPages = [
 if (pcc) {
     writeFileSync(join(agentDir, "pi-codex-conversion.json"), JSON.stringify({ scope: { mode: "all" }, notebook: { enabled: true } }));
     mkdirSync(".pi");
-    writeFileSync(".pi/notebook.ts", "async function readFromNotebook(entryId: string) { return await tools.session_read({ entryId }) }\n" + filterPages);
+    writeFileSync(".pi/notebook.ts", "async function readFromNotebook(entryId: string) { return (await tools.session_entries({ entryId })).entries[0].text }\n" + filterPages);
 }
 
 const faux = fauxProvider();
@@ -53,7 +53,7 @@ const resourceLoader = new DefaultResourceLoader({
         ...(pcc ? [] : [createCodemodeExtension()]),
         pi => pi.on("tool_call", event => {
             if (event.parentToolCallId && (
-                (event.toolName === "session_read" && event.input.entryId === "denied") ||
+                (event.toolName === "session_entries" && event.input.entryId === "denied") ||
                 (event.toolName === "session_intent" && event.input.atEntryId === "denied")
             )) {
                 return { block: true, reason: "Blocked by the test hook" };
@@ -108,21 +108,32 @@ try {
 
     const code = [
         'const id = "' + entryId + '";',
-        "text(await tools.session_read({ entryId: id }));",
+        "text((await tools.session_entries({ entryId: id })).entries[0].text);",
+        'const hits = await tools.session_entries({ roles: ["user"], query: "BLUE", limit: 1 });',
+        'text("hit=" + hits.entries[0].entryId);',
         pcc ? 'text("Notebook: " + await readFromNotebook(id));' : "",
         "text(await tools.session_lineage({}));",
         'for (const entryId of ["missing", "denied"]) {',
-        '    try { await tools.session_read({ entryId }); } catch (e) { text("Caught: " + e.message); }',
+        '    try { await tools.session_entries({ entryId }); } catch (e) { text("Caught: " + e.message); }',
         "}",
         'text(await tools.session_ask({ question: "What color was the river?" }));',
     ].join("\n");
-    faux.setResponses([call(mode, { code }), answer, done]);
+    faux.setResponses([
+        call(mode, { code }),
+        call("codemode", { code: 'return (await tools.session_entries({query: "blue river", roles: ["user"]})).entries.map(e => e.entryId)' }),
+        context => {
+            assert.deepEqual(JSON.parse(contentText(context.messages.at(-1).content)), [entryId]);
+            return answer;
+        },
+        done,
+    ]);
     await session.prompt("Read the river message and check its source.");
     const reply = result(mode);
     const output = contentText(reply.content);
     assert.ok(!reply.isError, output);
-    assert.match(output, /offset=0\s+blue river/);
-    if (pcc) assert.match(output, /Notebook: .*offset=0\s+blue river/);
+    assert.match(output, /blue river/);
+    assert.ok(output.includes("hit=" + entryId));
+    if (pcc) assert.match(output, /Notebook: blue river/);
     assert.match(output, /Generation: 1/);
     assert.match(output, /Caught: .*No readable entry/);
     assert.match(output, /Caught: .*Blocked by the test hook/);

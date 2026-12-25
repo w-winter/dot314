@@ -9,6 +9,10 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const finance = { entryId: "ba5eba11", role: "user", quote: "Wait for finance." };
+function script(code) {
+    return fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" });
+}
+
 function answer(text, evidence, uncertainties = []) {
     const response = fauxAssistantMessage(fauxToolCall("session_answer", { answer: text, evidence, uncertainties }), { stopReason: "toolUse" });
     response.usage = { ...response.usage, input: 25, totalTokens: 25 };
@@ -53,7 +57,7 @@ test("the analyst investigates and verifies citations only through the specified
     const result = await analyst(t, messages => {
         if (messages.length === 1) {
             assert.ok(messages[0].content[0].text.includes(atEntryId));
-            return fauxAssistantMessage(fauxToolCall("session_window", { startIndex: 1, limit: 10 }), { stopReason: "toolUse" });
+            return script('return await tools.session_entries({direction: "forward", limit: 10})');
         }
         if (messages.length === 3) {
             const window = messages.at(-1).content[0].text;
@@ -80,7 +84,7 @@ test("the registered analyst can find a compaction cue by Pi entry ID", async (t
     const result = await analyst(t, (messages, options) => {
         effort = options.reasoning ?? "off";
         if (messages.length === 1) {
-            return fauxAssistantMessage(fauxToolCall("session_search", { query: "ba5eba11" }), { stopReason: "toolUse" });
+            return script('return (await tools.session_entries({entryId: "ba5eba11"})).entries[0].text');
         }
         assert.match(messages.at(-1).content[0].text, /Wait for finance\./);
         return answer("Wait for clearance.", [finance]);
@@ -97,13 +101,13 @@ test("the analyst can extract late evidence without sending the whole result to 
         message: { role: "toolResult", toolName: "exec", content: [{ type: "text", text: "filler ".repeat(200) + "copyLimit=0" }] },
     }];
     const code = [
-        "const rows = await tools.read_entries();",
-        "return rows.filter(e => e.text.includes('copyLimit=0')).map(e => e.id);",
+        "const { entries: rows } = await tools.session_entries({});",
+        "return rows.filter(e => e.text.includes('copyLimit=0')).map(e => e.entryId);",
     ].join("\n");
     const result = await analyst(t, (messages, _options, tools) => {
         if (messages.length === 1) {
-            assert.ok(tools.some(tool => tool.name === "session_code"));
-            return fauxAssistantMessage(fauxToolCall("session_code", { code }), { stopReason: "toolUse" });
+            assert.ok(tools.some(tool => tool.name === "codemode"));
+            return script(code);
         }
         assert.equal(messages.at(-1).content[0].text, '["c0ffee00"]');
         return answer("The limit was zero.", [{ entryId: "c0ffee00", role: "toolResult", quote: "copyLimit=0" }]);
@@ -115,7 +119,7 @@ test("the analyst can extract late evidence without sending the whole result to 
 test("analyst scripts cannot invoke the main agent's tools", async (t) => {
     const result = await analyst(t, (messages) => {
         if (messages.length === 1) {
-            return fauxAssistantMessage(fauxToolCall("session_code", { code: "return await tools.exec_command({})" }), { stopReason: "toolUse" });
+            return script("return await tools.exec_command({})");
         }
         const reply = messages.at(-1);
         assert.ok(reply.isError);
@@ -137,20 +141,19 @@ test("search pages through the newest matching tool results and shows the matchi
     ];
     const pages = [];
     const result = await analyst(t, messages => {
-        const query = { query: "rollout", role: "toolResult", tool: "exec", limit: 1 };
-        if (messages.length > 1) {
-            pages.push(messages.at(-1).content[0].text);
-            if (pages.length === 2) return answer("Postponed.", [{ entryId: "22222222", role: "toolResult", quote: "rollout postponed." }]);
-            query.cursor = Number(/nextCursor=(\d+)/.exec(pages[0])?.[1]);
-        }
-        return fauxAssistantMessage(fauxToolCall("session_search", query), { stopReason: "toolUse" });
+        if (messages.length === 1) return script(`
+            const args = { query: "rollout", roles: ["toolResult"], tool: "exec", limit: 1 };
+            const first = await tools.session_entries(args);
+            return [first, await tools.session_entries({ ...args, cursor: first.nextCursor })];
+        `);
+        pages.push(...JSON.parse(messages.at(-1).content[0].text));
+        return answer("Postponed.", [{ entryId: "22222222", role: "toolResult", quote: "rollout postponed." }]);
     }, { history });
     assert.ok(!result.isError);
-    assert.match(pages[0], /Correction: rollout postponed/);
-    assert.match(pages[0], /nextCursor=\d+/);
-    assert.doesNotMatch(pages[0], /11111111|33333333|44444444/);
-    assert.match(pages[1], /Rollout approved/);
-    assert.doesNotMatch(pages[1], /nextCursor|postponed/);
+    assert.deepEqual(pages.flatMap(p => p.entries.map(e => e.entryId)), ["22222222", "11111111"]);
+    assert.match(pages[0].entries[0].text, /Correction: rollout postponed/);
+    assert.match(pages[1].entries[0].text, /Rollout approved/);
+    assert.equal(pages[1].nextCursor, undefined);
 });
 
 test("analyst tools distinguish a grounded summary, custom message, and original evidence", async t => {
@@ -166,8 +169,8 @@ test("analyst tools distinguish a grounded summary, custom message, and original
     let output;
     await analyst(t, messages => {
         if (messages.length === 1) return fauxAssistantMessage([
-            fauxToolCall("session_read", { entryId: "dededede" }),
-            fauxToolCall("session_search", { query: "cleared", role: "custom" }),
+            fauxToolCall("codemode", { code: 'return await tools.session_entries({entryId: "dededede"})' }),
+            fauxToolCall("codemode", { code: 'return await tools.session_entries({query: "cleared", roles: ["custom"]})' }),
         ], { stopReason: "toolUse" });
         output = messages.slice(-2).map(m => m.content[0].text);
         return answer("Payment cleared.", [{ entryId: "f1eef1ee", role: "custom", quote: "payment cleared." }]);
@@ -176,6 +179,81 @@ test("analyst tools distinguish a grounded summary, custom message, and original
     assert.match(output[0], /ba5eba11:reference/);
     assert.doesNotMatch(output[0], /stale copy|Wait for finance/);
     assert.match(output[1], /intercom_message.*Colleague: payment cleared/s);
+});
+
+test("analyst scans follow the chosen revision across pages and can cite its shared ancestors", async t => {
+    const history = [
+        { type: "message", id: "proposal", parentId: finance.entryId, message: fauxAssistantMessage("Check with support.") },
+        { type: "context_edit", id: "first", parentId: "proposal", targetId: "proposal", replacement: { content: "Check with sales." } },
+        { type: "message", id: "salesReply", parentId: "first", message: { role: "user", content: "No." } },
+        { type: "context_edit", id: "second", parentId: "proposal", targetId: "proposal", replacement: { content: "Check with legal." } },
+        { type: "message", id: "legalReply", parentId: "second", message: { role: "user", content: "Yes." } },
+    ];
+    const result = await analyst(t, messages => {
+        if (messages.length === 1) {
+            return script(`
+                const all = await tools.session_entries();
+                const { entries: [hit] } = await tools.session_entries({query: "legal"});
+                let ambiguous;
+                try { await tools.session_entries({fromEntryId: hit.entryId}); } catch (e) { ambiguous = e.message; }
+                const scan = {fromEntryId: hit.entryId, leafId: hit.leafId, direction: "forward", limit: 1};
+                const first = await tools.session_entries(scan);
+                const next = await tools.session_entries({...scan, cursor: first.nextCursor});
+                const replies = await tools.session_entries({...scan, roles: ["user"]});
+                const sales = await tools.session_entries({entryId: hit.entryId, leafId: "salesReply"});
+                const earlier = await tools.session_entries({fromEntryId: hit.entryId, leafId: "salesReply", roles: ["user"]});
+                text({ count: all.entries.length, ambiguous, first, next, replies, sales, earlier });
+            `);
+        }
+        assert.equal(messages.length, 3, messages.at(-1).content[0].text);
+        const observed = JSON.parse(messages.at(-1).content[0].text);
+        assert.equal(observed.count, 5);
+        assert.match(observed.ambiguous, /Specify leafId/);
+        assert.equal(observed.first.entries[0].text, "Check with legal.");
+        assert.ok(observed.first.nextCursor);
+        assert.equal(observed.next.entries[0].text, "Yes.");
+        assert.equal(observed.next.nextCursor, undefined);
+        assert.equal(observed.replies.entries[0].text, "Yes.");
+        assert.equal(observed.sales.entries[0].text, "Check with sales.");
+        const [shared] = observed.earlier.entries;
+        assert.equal(shared.entryId, finance.entryId);
+        assert.equal(shared.leafId, "salesReply");
+        return answer("Wait for finance.", [{ ...finance, leafId: shared.leafId }]);
+    }, { history, selection: { scope: "all" } });
+    assert.ok(!result.isError, result.content[0].text);
+    assert.equal(result.details.evidence[0].leafId, "salesReply");
+});
+
+test("a caller-selected leaf limits both analyst scans and citations", async t => {
+    const history = ["left", "right"].map(id => ({
+        type: "message", id, parentId: finance.entryId, message: { role: "user", content: id },
+    }));
+    const result = await analyst(t, messages => {
+        if (messages.length === 1) return script('return await tools.session_entries({fromEntryId: "ba5eba11", leafId: "right"})');
+        assert.equal(messages.at(-1).isError, true);
+        if (messages.length === 3) return answer("Wait.", [{ ...finance, leafId: "right" }]);
+        return answer("Wait.", [{ ...finance, leafId: "left" }]);
+    }, { history, selection: { scope: "all", leafId: "left" } });
+    assert.ok(!result.isError, result.content[0].text);
+    assert.equal(result.details.evidence[0].leafId, "left");
+});
+
+test("analyst scripts cannot change their selected session or branch and receive field-level schema errors", async t => {
+    const result = await analyst(t, messages => {
+        if (messages.length === 1) return script(`
+            for (const args of [{sessionPath: "/other.jsonl"}, {scope: "all"}, {atEntryId: "later"}, {roles: ["tool"]}]) {
+                try { await tools.session_entries(args); text("accepted"); } catch (e) { text(e.message); }
+            }
+        `);
+        const lines = messages.at(-1).content[0].text.split("\n");
+        assert.equal(lines.length, 4);
+        assert.match(lines[0], /sessionPath/);
+        assert.match(lines[1], /scope/);
+        assert.match(lines[2], /atEntryId/);
+        assert.match(lines[3], /roles\/0.*toolResult/);
+        return answer("", [], ["No other sessions available."]);
+    });
+    assert.ok(!result.isError, result.content[0].text);
 });
 
 test("rejects citations to another branch, incorrect roles, invented text and unsupported labels", async t => {
@@ -244,7 +322,7 @@ test("cancelling during a script stops the investigation before the next request
     const result = await analyst(t, (messages) => {
         assert.equal(messages.length, 1);
         setImmediate(() => controller.abort(new Error("Script cancelled")));
-        return fauxAssistantMessage(fauxToolCall("session_code", { code: "return await tools.read_entries()" }), { stopReason: "toolUse" });
+        return script("return await tools.session_entries({})");
     }, { signal: controller.signal });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /Script cancelled/);

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 import { PromptExpansionWriter } from "../../_shared/prompt-expansion.ts";
@@ -11,7 +12,7 @@ const extension = fileURLToPath(new URL("../index.ts", import.meta.url));
 const { extensions, errors } = await discoverAndLoadExtensions([extension], tmpdir(), tmpdir());
 assert.deepEqual(errors, []);
 const intent = extensions[0].tools.get("session_intent")?.definition;
-const read = extensions[0].tools.get("session_read").definition;
+const read = extensions[0].tools.get("session_entries").definition;
 const user = (session, content) => session.appendMessage({ role: "user", content, timestamp: Date.now() });
 
 function invoke(sessionManager, args, signal) {
@@ -30,7 +31,8 @@ async function page(session, args = {}) {
     if (result.nextCursor) assert.ok(output.includes(result.nextCursor));
     for (const item of result.messages ?? []) {
         assert.ok(output.includes(item.entryId) && output.includes(item.text));
-        if (item.truncated) assert.match(output, /session_read/);
+        if (item.precedingAssistantEntryId) assert.ok(output.includes(item.precedingAssistantEntryId));
+        if (item.truncated) assert.match(output, /session_entries/);
     }
     return result;
 }
@@ -63,6 +65,28 @@ test("reads user text through delegation, including retired and kept messages, i
         part, sessionId: session.getSessionId(), atEntryId: first, summaryEntryId: null, text: null,
     });
     assert.equal((await invoke(session, { atEntryId: "unknown" })).isError, true);
+});
+
+test("preceding assistant IDs follow the selected edits and skip messages without visible prose", async () => {
+    const session = SessionManager.inMemory();
+    user(session, "Start");
+    const proposal = session.appendMessage(fauxAssistantMessage([
+        { type: "text", text: "B: separate pins" }, fauxToolCall("exec", { code: "details" }),
+    ]));
+    const later = session.appendMessage(fauxAssistantMessage("Obsolete"));
+    session.appendMessage(fauxAssistantMessage(fauxToolCall("exec", { code: "only tools" })));
+    session.appendMessage(fauxAssistantMessage([{ type: "thinking", thinking: "hidden" }, { type: "text", text: "  " }]));
+    const reply = user(session, "Yes, B.");
+    const atEntryId = session.appendContextEdit(later, null);
+    session.appendContextEdit(proposal, { content: "" });
+    session.branch(proposal);
+    session.appendMessage(fauxAssistantMessage("Unrelated"));
+    const { messages } = await page(session, { atEntryId });
+    assert.deepEqual(messages.map(m => m.precedingAssistantEntryId), [null, proposal]);
+    assert.equal((await page(session, { atEntryId: reply })).messages.at(-1).precedingAssistantEntryId, later);
+    const result = await read.execute("get", { atEntryId, entryId: messages[1].precedingAssistantEntryId, includeToolCalls: false },
+        undefined, undefined, { sessionManager: session });
+    assert.deepEqual(result.structuredContent.entries.map(e => e.text), ["B: separate pins"]);
 });
 
 test("message pages reconstruct the original path exactly after appends and branch changes", async () => {
@@ -118,7 +142,7 @@ test("a complete page fits its own measured budget without paying for a cursor o
     assert.ok(tooSmall.content[0].text.includes(String(maxChars)));
 });
 
-test("small budgets fit both previews or report a usable minimum, and session_read recovers exact text", async () => {
+test("small budgets fit both previews or report a usable minimum, and session_entries recovers exact text", async () => {
     const sessionManager = SessionManager.inMemory();
     const original = "🌱" + "🌻".repeat(4000) + " end";
     const entryId = user(sessionManager, original);
@@ -130,9 +154,9 @@ test("small budgets fit both previews or report a usable minimum, and session_re
     let recovered = "";
     do {
         const result = await read.execute("read", { entryId, offset, atEntryId: single.atEntryId }, undefined, undefined, { sessionManager });
-        const output = result.content[0].text;
-        recovered += output.slice(output.indexOf("\n") + 1);
-        offset = Number(/nextOffset=(\d+)/.exec(output)?.[1]);
+        const [row] = result.structuredContent.entries;
+        recovered += row.text;
+        offset = row.nextOffset;
     } while (offset);
     assert.equal(recovered, original);
     user(sessionManager, "Middle");

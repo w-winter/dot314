@@ -1,7 +1,7 @@
 {
   "name": "pi-session-ask",
   "version": "0.3.5",
-  "description": "Read user messages, compaction summaries, or exact entries from pre-compaction, parent, or other Pi sessions, or ask an isolated analyst for cited answers",
+  "description": "Search and read a Pi session (current, parent, or .jsonl file) for user messages, compaction summaries, or exact entries, or ask an isolated analyst for cited answers",
   "keywords": ["pi-package", "pi", "pi-coding-agent", "session", "compaction"],
   "license": "MIT",
   "repository": {

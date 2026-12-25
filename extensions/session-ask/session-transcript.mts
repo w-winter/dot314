@@ -33,6 +33,9 @@ export type RenderedEntry = {
     compacted: boolean;
     role: Role;
     tools: string[];
+    label?: string;
+    /** Visible assistant text blocks only (omitting tool calls), set when the message also made tool calls. */
+    prose?: string;
     header: string;
     text: string;
     /** Original text segments only. A citation cannot match a generated label or span separate blocks. */
@@ -81,9 +84,9 @@ function toolText(call: ToolCall, quotes: string[]): string {
     return ["[" + call.name + " " + call.id + "]", ...args].join("\n");
 }
 
-type Body = Pick<RenderedEntry, "role" | "text" | "tools" | "quotes"> & { label?: string };
+type Body = Pick<RenderedEntry, "role" | "text" | "tools" | "quotes" | "label" | "prose">;
 
-export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefined): Body | undefined {
+export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefined, includeToolCalls = true): Body | undefined {
     if (edit?.replacement === null) return;
     const body = (role: Role, text: string, label?: string): Body =>
         ({ role, text, label, tools: [], quotes: [text] });
@@ -118,16 +121,18 @@ export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefi
         const tools: string[] = [];
         const quotes: string[] = [];
         const parts: string[] = [];
+        const prose: string[] = [];
         for (const block of content) {
             if (block.type === "text") {
                 quotes.push(block.text);
                 parts.push(block.text);
-            } else if (block.type === "toolCall") {
+                prose.push(block.text);
+            } else if (includeToolCalls && block.type === "toolCall") {
                 tools.push(block.name);
                 parts.push(toolText(block, quotes));
             }
         }
-        if (parts.length) return { role: message.role, text: parts.join("\n"), tools, quotes };
+        if (parts.length) return { role: message.role, text: parts.join("\n"), tools, quotes, ...(tools.length && { prose: prose.join("\n") }) };
         return;
     }
     const quotes = Array.isArray(content) ? content.flatMap(block => block.type === "text" ? [block.text] : []) : [content];
@@ -140,12 +145,11 @@ export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefi
     return { role: message.role, text, tools: [], quotes, label: message.role === "custom" ? message.customType : undefined };
 }
 
-function selectedLeaves(manager: Manager, entries: SessionEntry[], { scope = "branch", leafId, atEntryId }: TranscriptSelection) {
+function selectedLeaves(current: string | null, entries: SessionEntry[], { scope = "branch", leafId, atEntryId }: TranscriptSelection) {
     if (atEntryId !== undefined) {
         if (leafId !== undefined || scope === "all") throw new Error("Cannot combine atEntryId with leafId or scope all");
         return [atEntryId];
     }
-    const current = manager.getLeafId();
     const leaves = new Set<string>();
     if (current) leaves.add(current);
     if (scope === "all") {
@@ -169,16 +173,31 @@ export function selectedPath(manager: Manager, atEntryId: string | null, signal?
     return { branch, edits, checkpoint: getLatestCompactionEntry(branch) };
 }
 
+/** Freeze the active tip and the append-only file boundary so even an all-branch cursor keeps the original leaves. */
+export type Snapshot = { tip: string | null; end: string | null };
+
 /** Select effective revisions on the requested paths. Shared revisions get one representative leaf, active first. */
-export function renderTranscript(manager: Manager, selection: TranscriptSelection, entryId?: string): RenderedEntry[] {
-    const entries = manager.getEntries();
+export function renderTranscript(manager: Manager, selection: TranscriptSelection, options: {
+    entryId?: string; onlyLeafId?: string; snapshot?: Snapshot; signal?: AbortSignal;
+} = {}): RenderedEntry[] {
+    const { entryId, snapshot, signal } = options;
+    let entries = manager.getEntries();
+    const tip = snapshot ? snapshot.tip : manager.getLeafId();
+    if (snapshot && selection.scope === "all" && snapshot.end !== (entries.at(-1)?.id ?? null)) {
+        const last = entries.findIndex(entry => entry.id === snapshot.end);
+        if (last < 0) throw new Error("Missing session boundary for cursor");
+        entries = entries.slice(0, last + 1);
+    }
     const indices = new Map(entries.map((entry, i) => [entry.id, i + 2]));
     const rendered: RenderedEntry[] = [];
     const seen = new Set<string>();
-    for (const leafId of selectedLeaves(manager, entries, selection)) {
-        const { branch, checkpoint, edits } = selectedPath(manager, leafId);
+    for (const leafId of selectedLeaves(tip, entries, selection)) {
+        // Narrow within the caller's selection before shared revisions are deduplicated.
+        if (options.onlyLeafId !== undefined && leafId !== options.onlyLeafId) continue;
+        const { branch, checkpoint, edits } = selectedPath(manager, leafId, signal);
         const cut = checkpoint ? branch.findIndex(entry => entry.id === checkpoint.firstKeptEntryId) : 0;
         for (const [i, source] of branch.entries()) {
+            signal?.throwIfAborted();
             if (entryId !== undefined && source.id !== entryId) continue;
             const compacted = i < cut;
             if (selection.scope === "compacted" && !compacted) continue;
@@ -196,7 +215,7 @@ export function renderTranscript(manager: Manager, selection: TranscriptSelectio
             ].filter(Boolean).join(" ");
             rendered.push({
                 index, id: source.id, type: source.type, timestamp: source.timestamp, leafId, compacted,
-                role: body.role, tools: body.tools, header, text: body.text, quotes: body.quotes,
+                ...body, header,
             });
         }
     }

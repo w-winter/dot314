@@ -8,7 +8,7 @@ Extensions, skills, and scripts for the [Pi coding agent](https://github.com/ear
 |---|---|---|
 | [grounded-compaction](extensions/grounded-compaction/) | bundle, [npm](https://www.npmjs.com/package/pi-grounded-compaction) | Customizes compaction and branch summaries with model presets, custom prompts, file tracking, earlier user-message retention, and optional required reading |
 | [model-aware-compaction](extensions/model-aware-compaction/) | bundle, [npm](https://www.npmjs.com/package/pi-model-aware-compaction) | Per-model compaction thresholds, as a percentage of the context window |
-| [session-ask](extensions/session-ask/) | bundle, [npm](https://www.npmjs.com/package/pi-session-ask) | Reads user messages, compaction summaries, or exact excerpts from pre-compaction, parent, or other Pi sessions at any entry. An isolated analyst can answer broader questions with citations |
+| [session-ask](extensions/session-ask/) | bundle, [npm](https://www.npmjs.com/package/pi-session-ask) | Searches and reads the current, parent, or a specified Pi session across compaction boundaries, returning user messages, compaction summaries, or exact entries. An isolated analyst can investigate broader questions with citations |
 | [handover](extensions/handover/) | bundle | Drafts a handoff, opens a linked child session, and pre-fills its editor with the draft |
 | [tool-horizon](extensions/tool-horizon/) | bundle | Hides older tool calls and results from model context while keeping the conversation messages |
 | [context-limit-fallback](extensions/context-limit-fallback/) | manual | Defers compaction by switching to a model with a larger context window when you still need earlier messages verbatim |
