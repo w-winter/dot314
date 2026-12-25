@@ -121,7 +121,7 @@ session-view --latest rp
 
 For a targeted question, choose the reader by the session format, regardless of which model answered:
 
-- Pi (`pi`): Pass `source_path` as `sessionPath`. To read one match, pass its `entry_id` as `entryId` to `session_read`. Use `session_ask` to investigate a question across messages. Both tools default to the selected branch, or the last recorded branch for a saved file. Only use `scope: "all"` if the user requests other branches.
+- Pi (`pi`): Pass `source_path` as `sessionPath`. To read one match, pass its `entry_id` as `entryId` to `session_entries`. For surrounding context, use `fromEntryId` instead. Use `session_ask` to investigate a question across messages. Both tools default to the selected branch, or the last recorded branch for a saved file. Only use `scope: "all"` if the user requests other branches.
 - Antigravity CLI (`agy`): Run `node ~/.pi/agent/scripts/agy-session-ask/cli.ts ask --path "<source_path>" "<question>"` to query the active conversation and its ancestors.
 - Claude Code (`claude`) and Codex CLI (`codex`): Use `session-view` on `source_path`. For tool evidence, add `--include-tool-calls --include-tool-results`.
 
