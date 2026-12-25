@@ -1,6 +1,6 @@
 {
   "name": "pi-session-ask",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "description": "Search and read a Pi session (current, parent, or .jsonl file) for user messages, compaction summaries, or exact entries, or ask an isolated analyst for cited answers",
   "keywords": ["pi-package", "pi", "pi-coding-agent", "session", "compaction"],
   "license": "MIT",
@@ -28,7 +28,7 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
     "clean": ["extensions/session-ask/pcc-code-mode-bridge.ts"],
     "copy": [
