@@ -23,11 +23,12 @@
     "prepack": "node ../../scripts/pi-package-prepack.mjs",
     "test:package": "node --test test/package-smoke.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "package.json"],
   "dot314Prepack": {
     "copy": [
       { "from": "../../extensions/branch-out/index.ts", "to": "extensions/branch-out/index.ts" },
       { "from": "../../extensions/branch-out/config.json.example", "to": "extensions/branch-out/config.json.example" },
+      { "from": "../../extensions/branch-out/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

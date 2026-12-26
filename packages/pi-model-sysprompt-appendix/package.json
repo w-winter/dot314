@@ -22,13 +22,14 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
     "copy": [
       {
         "from": "../../extensions/model-sysprompt-appendix/index.ts",
         "to": "extensions/model-sysprompt-appendix/index.ts"
       },
+      { "from": "../../extensions/model-sysprompt-appendix/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

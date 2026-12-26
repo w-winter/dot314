@@ -24,7 +24,7 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "package.json"],
   "dot314Prepack": {
     "copy": [
       { "from": "../../extensions/files-touched.ts", "to": "extensions/files-touched.ts" },

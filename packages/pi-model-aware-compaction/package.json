@@ -22,12 +22,13 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
     "copy": [
       { "from": "../../extensions/model-aware-compaction/index.ts", "to": "extensions/model-aware-compaction/index.ts" },
       { "from": "../../extensions/model-aware-compaction/README.md", "to": "extensions/model-aware-compaction/README.md" },
       { "from": "../../extensions/model-aware-compaction/config.json.example", "to": "extensions/model-aware-compaction/config.json.example" },
+      { "from": "../../extensions/model-aware-compaction/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

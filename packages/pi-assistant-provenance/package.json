@@ -23,12 +23,13 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
     "copy": [
       { "from": "../../extensions/assistant-provenance/index.ts", "to": "extensions/assistant-provenance/index.ts" },
       { "from": "../../extensions/assistant-provenance/README.md", "to": "extensions/assistant-provenance/README.md" },
       { "from": "../../extensions/assistant-provenance/config.json.example", "to": "extensions/assistant-provenance/config.json.example" },
+      { "from": "../../extensions/assistant-provenance/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

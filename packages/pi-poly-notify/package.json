@@ -32,6 +32,7 @@
   "files": [
     "extensions/poly-notify/**",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "package.json"
   ],
@@ -48,6 +49,10 @@
       {
         "from": "../../extensions/poly-notify/notify.json.example",
         "to": "extensions/poly-notify/notify.json.example"
+      },
+      {
+        "from": "../../extensions/poly-notify/CHANGELOG.md",
+        "to": "CHANGELOG.md"
       },
       {
         "from": "../../LICENSE",

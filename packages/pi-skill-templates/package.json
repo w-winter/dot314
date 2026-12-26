@@ -27,7 +27,7 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
     "clean": ["extensions", "LICENSE"],
     "copy": [
@@ -38,6 +38,7 @@
       { "from": "../../extensions/skill-templates/prompt-input.ts", "to": "extensions/skill-templates/prompt-input.ts" },
       { "from": "../../extensions/_shared/prompt-expansion.ts", "to": "extensions/_shared/prompt-expansion.ts" },
       { "from": "../../extensions/skill-templates/types.ts", "to": "extensions/skill-templates/types.ts" },
+      { "from": "../../extensions/skill-templates/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

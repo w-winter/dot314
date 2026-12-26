@@ -23,7 +23,7 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/move-session/*.ts", "extensions/_shared/normalize-target-cwd.ts", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/move-session/*.ts", "extensions/_shared/normalize-target-cwd.ts", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
     "copy": [
       { "from": "../../extensions/move-session/index.ts", "to": "extensions/move-session/index.ts" },
@@ -34,6 +34,7 @@
         "from": "../../extensions/_shared/normalize-target-cwd.ts",
         "to": "extensions/_shared/normalize-target-cwd.ts"
       },
+      { "from": "../../extensions/move-session/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

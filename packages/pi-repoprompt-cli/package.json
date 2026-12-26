@@ -28,7 +28,7 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
     "copy": [
       {
@@ -59,6 +59,7 @@
         "from": "../../extensions/repoprompt-cli/readcache",
         "to": "extensions/repoprompt-cli/readcache"
       },
+      { "from": "../../extensions/repoprompt-cli/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

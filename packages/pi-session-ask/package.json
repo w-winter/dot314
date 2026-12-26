@@ -45,6 +45,7 @@
       { "from": "../../extensions/_shared/prompt-expansion.ts", "to": "extensions/_shared/prompt-expansion.ts" },
       { "from": "../../extensions/_shared/compaction-serialization.ts", "to": "extensions/_shared/compaction-serialization.ts" },
       { "from": "../../extensions/session-ask/config.json.example", "to": "extensions/session-ask/config.json.example" },
+      { "from": "../../extensions/session-ask/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

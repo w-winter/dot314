@@ -25,12 +25,19 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "package.json"],
   "dot314Prepack": {
     "clean": ["extensions/session-switch", "extensions/_shared/pi-spawn.ts", "extensions/session-switch.ts", "extensions/session-switch.LICENSE"],
     "copy": [
-      { "from": "../../extensions/session-switch", "to": "extensions/session-switch" },
+      { "from": "../../extensions/session-switch/index.ts", "to": "extensions/session-switch/index.ts" },
+      { "from": "../../extensions/session-switch/picker.ts", "to": "extensions/session-switch/picker.ts" },
+      { "from": "../../extensions/session-switch/relaunch.ts", "to": "extensions/session-switch/relaunch.ts" },
+      { "from": "../../extensions/session-switch/session-scanner.ts", "to": "extensions/session-switch/session-scanner.ts" },
+      { "from": "../../extensions/session-switch/session-search.ts", "to": "extensions/session-switch/session-search.ts" },
+      { "from": "../../extensions/session-switch/session-stream.ts", "to": "extensions/session-switch/session-stream.ts" },
+      { "from": "../../extensions/session-switch/session-switch.LICENSE", "to": "extensions/session-switch/session-switch.LICENSE" },
       { "from": "../../extensions/_shared/pi-spawn.ts", "to": "extensions/_shared/pi-spawn.ts" },
+      { "from": "../../extensions/session-switch/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }
