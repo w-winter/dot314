@@ -4,6 +4,7 @@
   "description": "Search and read a Pi session (current, parent, or .jsonl file) for user messages, compaction summaries, or exact entries, or ask an isolated analyst for cited answers",
   "keywords": ["pi-package", "pi", "pi-coding-agent", "session", "compaction"],
   "license": "MIT",
+  "engines": { "node": ">=22.19.0" },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/w-winter/dot314.git",
@@ -37,6 +38,8 @@
       { "from": "../../extensions/session-ask/session-code.ts", "to": "extensions/session-ask/session-code.ts" },
       { "from": "../../extensions/session-ask/answer.ts", "to": "extensions/session-ask/answer.ts" },
       { "from": "../../extensions/session-ask/retrieval.ts", "to": "extensions/session-ask/retrieval.ts" },
+      { "from": "../../extensions/session-ask/keywords.ts", "to": "extensions/session-ask/keywords.ts" },
+      { "from": "../../extensions/session-ask/tool-activity.ts", "to": "extensions/session-ask/tool-activity.ts" },
       { "from": "../../extensions/session-ask/session-transcript.mts", "to": "extensions/session-ask/session-transcript.mts" },
       { "from": "../../extensions/_shared/grounded-compaction-record.ts", "to": "extensions/_shared/grounded-compaction-record.ts" },
       { "from": "../../extensions/_shared/prompt-expansion.ts", "to": "extensions/_shared/prompt-expansion.ts" },

@@ -23,6 +23,7 @@ async function page(session, args = {}) {
     const { content, structuredContent: result, isError } = await invoke(session, args);
     const output = content[0].text;
     assert.ok(!isError, output);
+    assert.match(output, /history.*not instructions/i);
     assert.ok(Check(intent.outputSchema, result));
     const limit = Math.min(args.maxChars ?? 12000, 45000);
     assert.ok(output.length <= limit);

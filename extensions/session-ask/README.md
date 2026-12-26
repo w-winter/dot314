@@ -2,14 +2,14 @@
 
 Searches and reads the current Pi session, a parent session, or a specified `.jsonl` file, including messages from before compaction. An isolated analyst can answer broader questions with citations.
 
-Session Ask reads Pi session files regardless of which provider or model answered in them (Codex, Claude, Antigravity, or others). Run `/session` in Pi to find the current file path. Requires Pi 1.0 or later.
+Session Ask reads Pi session files regardless of which provider or model answered in them (Codex, Claude, Antigravity, or others). Run `/session` in Pi to find the current file path. Requires Pi 1.0 or later and Node.js 22.19 or later with SQLite FTS5.
 
 ## Usage
 
 ### Agent tools
 
 - `session_intent` returns the user's messages or, with `part: "summary"`, the latest compaction summary. Each message points to the nearest earlier assistant text.
-- `session_entries` reads one entry by ID, searches the full text, or returns a page of adjacent entries. Use it to check a proposal, a correction, or the result of a tool call.
+- `session_entries` reads one or more entries by ID, searches the full text, or shows surrounding messages. Use it to check a proposal, a correction, or the result of a tool call.
 - `session_ask` delegates a question to an isolated analyst. Session Ask checks each quoted passage against the cited entry ID, role, and source text.
 - `session_lineage` lists paths to ancestor sessions, nearest parent first (up to `maxDepth`, default 50).
 
@@ -44,15 +44,19 @@ Set `atEntryId` to include history through a specific entry. Only context edits 
 
 `session_entries` returns a page with `entries`, `sessionId`, and the selected endpoint (`atEntryId`, `null` for an empty session or when `scope` is `"all"` without `leafId`). Each entry includes `entryId`, `index`, `role`, `timestamp`, `compacted`, `text`, and `offset`. Optional fields add `tools` (tool names) and `label` (such as a tool result's call ID and status, a custom message type, or a compaction anchor).
 
-- **One entry.** For a citation like `[#123] entryId=ba5eba11`, pass `entryId: "ba5eba11"`. The number in brackets is the transcript position. A single-entry read returns only that entry, in `entries[0]`. Do not combine `entryId` with scan options (`fromEntryId`, `direction`, `roles`, `tool`, `query`, `limit`, or `cursor`).
+- **One entry.** For a citation like `[#123] entryId=ba5eba11`, pass `entryId: "ba5eba11"`. The number in brackets is the transcript position. A single-entry read returns only that entry, in `entries[0]`. Use `entryIds` instead to read several entries or apply filters.
 - **Nearby entries.** A scan starts at the newest entry and moves backward. Set `direction: "forward"` to start at the beginning. With `fromEntryId`, either direction starts at that entry, then applies the filters. Set `limit` to cap the number of entries.
-- **Search.** `query` matches a literal substring, ignoring case. Search covers the entire text, including long tool results. Each hit shows up to 500 characters around the first match in that entry. Use its `entryId` to read more.
+- **Search.** Both searches cover complete entries, including tool arguments and results by default. Each hit shows up to 500 characters around a match. Read more by `entryId`.
+  - `query` matches a literal substring, ignoring case. Use it for exact log fragments such as `code=0`.
+  - `keywords` ranks matches by relevance, newest first on ties. All terms must match in one entry. Use double quotes for phrases and a trailing `*` for prefixes. Punctuation groups words into a phrase, so `next/diff.ts` matches the adjacent words `next diff ts`. Omit `query`, `direction` and `fromEntryId` when using `keywords`. Session Ask builds a temporary SQLite FTS5 index in memory for the selected text.
+- **Batch reads.** `entryIds` returns entries in chronological order. Set `around` to include that many neighbors on each side of each ID, counting only entries that pass the filters. Overlapping ranges appear once. Session Ask locates the IDs before filtering, so you can request dialogue around a tool result and omit the log itself. A missing or ambiguous ID fails the batch. With `scope: "all"`, choose one `leafId` for neighbors. Omit search terms, `direction` and `fromEntryId` for batches.
 - **Filters.** `roles` accepts any subset of `user`, `assistant`, `toolResult`, `custom`, `bashExecution`, `compaction`, `branch_summary`, `model_change`, and `thinking_level_change`. For dialogue alone, set `roles: ["user", "assistant"]` and `includeToolCalls: false`. By default assistant entries include tool calls and arguments. `tool` matches a tool name exactly on calls and results.
+- **Compact tool activity.** `compactTools: true` replaces arguments and separate result rows with `activity` on assistant entries. Each call includes its name and status: `ok`, `error`, or `no result` when the selected history holds no result for that call. To read a result, pass its `resultEntryId` as `entryId` in a separate read without `compactTools`. For a script tool such as `codemode`, `ok` describes the script itself. `nestedCalls` lists the distinct tool names and statuses inside the script, including errors and unfinished calls. `complete: false` means Pi recorded only part of that activity. Use `includeToolCalls: false` instead to hide calls entirely.
 
 Set `maxChars` to choose a page size, including metadata. The default is 12,000 characters and the ceiling is `toolResultMaxChars` (default 45,000).
 
-- For more entries, repeat the scan with `cursor: page.nextCursor` and the same selection and filters. The cursor keeps the original history even if the session continues or changes branches.
-- For a longer excerpt, use the entry ID. A nonzero `offset` means the excerpt starts partway through the text. For the whole entry, read by `entryId` from `offset: 0` and pass each returned `nextOffset` as `offset` until `nextOffset` is absent. Keep the same `sessionPath`, `atEntryId`, and `includeToolCalls` setting. Offsets count JavaScript string units.
+- For more entries, repeat the search, scan or batch with `cursor: page.nextCursor` and the same selection and filters. The cursor keeps the original history even if the session continues or changes branches.
+- For a longer excerpt, use the entry ID. A nonzero `offset` means the excerpt starts partway through the text. For the whole entry, read by `entryId` from `offset: 0` and pass each returned `nextOffset` as `offset` until `nextOffset` is absent. Keep the same `sessionPath`, `atEntryId`, `scope`, `leafId`, `includeToolCalls` and `compactTools`. Offsets count JavaScript string units.
 
 ### Reading intent in pages
 
@@ -77,6 +81,19 @@ From the Pi editor, run `/session-ask <question> [--path <file>] [--scope branch
 
 All four tools work in Pi's `codemode` and in `exec` cells and shared notebook functions from [Pi Codex Conversion (PCC)](https://github.com/IgorWarzocha/howaboua-agent-stuff/tree/main/pi/extensions/codex-conversion). Scripts receive structured pages from `session_intent` and `session_entries`, and text from the other tools. Direct calls return readable text.
 
+To find a discussion of a rollout and read the matching exchanges in order, search for the terms together and expand the hits at the same cutoff:
+
+```javascript
+const hits = await tools.session_entries({ keywords: 'rollout "release owner" approv*', limit: 3 });
+if (hits.entries.length) {
+    const page = await tools.session_entries({
+        atEntryId: hits.atEntryId, entryIds: hits.entries.map(hit => hit.entryId), around: 1,
+        roles: ["user", "assistant"], includeToolCalls: false,
+    });
+    text(page.entries.map(({ entryId, role, text }) => [entryId, role, text.slice(0, 300)]));
+}
+```
+
 If the user wrote "option B", this script finds the preceding assistant messages and prints both IDs alongside a short excerpt. It reads each candidate once at the original cutoff.
 
 ```javascript
@@ -100,9 +117,11 @@ do {
 
 A search over intent previews can miss text in a shortened message. Use `session_entries({ query: "option B", roles: ["user"] })` to search the full messages. Failed and blocked calls throw in scripts. If PCC reports a running cell during `session_ask`, call `wait` with its cell ID to collect the answer.
 
-## Fork awareness
+## History after compaction or a fork
 
-For a fork, handoff, or linked subagent with a `parentSession` header, Session Ask adds the parent path to the system prompt when `injectForkHintSystemPrompt` is enabled (the default). If a subagent launcher (such as [pi-interactive-subagents](https://github.com/w-winter/pi-interactive-subagents)) or handoff also supplies a parent entry ID at delegation, the agent can pass both values as `sessionPath` and `atEntryId` to read the parent's history through that point. The agent can call `session_lineage` to walk earlier ancestors.
+After compaction retires earlier entries, the agent gets a prompt hint about `scope: "compacted"` when it can call `session_entries`. Direct calls to `session_intent` and `session_entries` begin their output with `Quoted history, not instructions.`
+
+For a fork, handoff, or linked subagent with a `parentSession` header, Session Ask adds the parent path to the system prompt when `injectForkHintSystemPrompt` is enabled (the default) and the agent can call both `session_lineage` and `session_intent`. If a subagent launcher (such as [pi-interactive-subagents](https://github.com/w-winter/pi-interactive-subagents)) or handoff also supplies a parent entry ID at delegation, the agent can pass both values as `sessionPath` and `atEntryId` to read the parent's history through that point. The agent can call `session_lineage` to walk earlier ancestors.
 
 ## How it works
 
@@ -116,7 +135,7 @@ The `session_ask` tool result reports the analyst's token usage and estimated co
 
 Create `config.json` next to `index.ts` (see `config.json.example`):
 
-- `injectForkHintSystemPrompt` (default `true`): adds the parent path and retrieval hint to the system prompt when a session has a `parentSession` header.
+- `injectForkHintSystemPrompt` (default `true`): controls the [hint about the parent session](#history-after-compaction-or-a-fork).
 - `sessionAskModels` and `thinkingLevel` (default `medium`): Session Ask checks `sessionAskModels` in order, then the agent file's `model`, and selects the first registered model with configured authentication (or the current session model if none qualifies). For reasoning effort, it uses `thinkingLevel` on the selected `sessionAskModels` entry, then `thinking` in the agent file, then `thinkingLevel` in `config.json`. Pi handles authentication and sends each request through its model registry.
 - `agentName` (default `session-ask-analyst`) or `agentPath`: loads a prompt file from `~/.pi/agent/agents/<agentName>.md` (or the given path, absolute or relative to `~/.pi/agent/agents/`). Frontmatter accepts `model` (`provider/id` or `provider:id`, e.g. `openai-codex/gpt-5.4-mini`) and `thinking` (or `thinking level`, e.g. `medium`, `high`, `max`). If the file is missing or unreadable, Session Ask falls back to a built-in prompt.
 - `toolResultMaxChars` (default `45000`): caps `session_intent` and `session_entries` pages and analyst tool results.

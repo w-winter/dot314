@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-coding-agent";
 
-const finance = { entryId: "ba5eba11", role: "user", quote: "Wait for finance." };
+const opening = { entryId: "ba5eba11", role: "user", quote: "Wait for foo." };
 function script(code) {
     return fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" });
 }
@@ -25,7 +25,7 @@ async function analyst(t, reply, { headerType = "session", signal, history = [],
     const path = join(dir, "session.jsonl");
     const entries = [
         { type: headerType, version: 3, id: "fixture", cwd: dir },
-        { type: "message", id: "ba5eba11", parentId: null, message: { role: "user", content: "Wait for finance." } },
+        { type: "message", id: "ba5eba11", parentId: null, message: { role: "user", content: "Wait for foo." } },
         ...history,
     ];
     await writeFile(path, entries.map((entry) => JSON.stringify(entry)).join("\n"));
@@ -49,10 +49,10 @@ async function analyst(t, reply, { headerType = "session", signal, history = [],
 test("the analyst investigates and verifies citations only through the specified parent entry", async t => {
     const atEntryId = "22222222";
     const history = [
-        { type: "context_edit", id: "11111111", parentId: finance.entryId, targetId: finance.entryId, replacement: { content: "Wait for legal." } },
+        { type: "context_edit", id: "11111111", parentId: opening.entryId, targetId: opening.entryId, replacement: { content: "Wait for bar." } },
         { type: "custom", id: atEntryId, parentId: "11111111", customType: "subagent-run" },
-        { type: "context_edit", id: "33333333", parentId: atEntryId, targetId: finance.entryId, replacement: null },
-        { type: "message", id: "44444444", parentId: finance.entryId, message: { role: "user", content: "Proceed now." } },
+        { type: "context_edit", id: "33333333", parentId: atEntryId, targetId: opening.entryId, replacement: null },
+        { type: "message", id: "44444444", parentId: opening.entryId, message: { role: "user", content: "Proceed now." } },
     ];
     const result = await analyst(t, messages => {
         if (messages.length === 1) {
@@ -61,12 +61,12 @@ test("the analyst investigates and verifies citations only through the specified
         }
         if (messages.length === 3) {
             const window = messages.at(-1).content[0].text;
-            assert.match(window, /Wait for legal/);
-            assert.doesNotMatch(window, /finance|Proceed/);
-            return answer("Wait for finance.", [finance]);
+            assert.match(window, /Wait for bar/);
+            assert.doesNotMatch(window, /Wait for foo|Proceed/);
+            return answer("Wait for foo.", [opening]);
         }
         assert.equal(messages.at(-1).isError, true);
-        return answer("Wait for legal.", [{ ...finance, quote: "Wait for legal." }]);
+        return answer("Wait for bar.", [{ ...opening, quote: "Wait for bar." }]);
     }, { history, selection: { atEntryId } });
     assert.equal(result.isError, false, result.content[0].text);
     assert.equal(result.details.leafId, atEntryId);
@@ -86,10 +86,10 @@ test("the registered analyst can find a compaction cue by Pi entry ID", async (t
         if (messages.length === 1) {
             return script('return (await tools.session_entries({entryId: "ba5eba11"})).entries[0].text');
         }
-        assert.match(messages.at(-1).content[0].text, /Wait for finance\./);
-        return answer("Wait for clearance.", [finance]);
+        assert.match(messages.at(-1).content[0].text, /Wait for foo\./);
+        return answer("Wait before proceeding.", [opening]);
     });
-    assert.match(result.content[0].text, /Wait for finance\./);
+    assert.match(result.content[0].text, /Wait for foo\./);
     assert.ok(result.content[0].text.includes(`thinking=${effort}`));
     assert.equal(result.usage.input, 25);
     assert.equal(result.details.turns, 2);
@@ -158,7 +158,7 @@ test("search pages through the newest matching tool results and shows the matchi
 
 test("analyst tools distinguish a grounded summary, custom message, and original evidence", async t => {
     const history = [
-        { type: "custom_message", id: "f1eef1ee", parentId: "ba5eba11", customType: "intercom_message", content: "Colleague: payment cleared." },
+        { type: "custom_message", id: "f1eef1ee", parentId: "ba5eba11", customType: "intercom_message", content: "Colleague: build passed." },
         { type: "compaction", id: "dededede", parentId: "f1eef1ee", firstKeptEntryId: "f1eef1ee",
             summary: "Earlier summary\nA stale copy of the message.", details: { groundedRetention: {
                 version: 1, summaryBody: "Earlier summary", retainedEntryIds: ["ba5eba11"],
@@ -170,69 +170,95 @@ test("analyst tools distinguish a grounded summary, custom message, and original
     await analyst(t, messages => {
         if (messages.length === 1) return fauxAssistantMessage([
             fauxToolCall("codemode", { code: 'return await tools.session_entries({entryId: "dededede"})' }),
-            fauxToolCall("codemode", { code: 'return await tools.session_entries({query: "cleared", roles: ["custom"]})' }),
+            fauxToolCall("codemode", { code: 'return await tools.session_entries({query: "passed", roles: ["custom"]})' }),
         ], { stopReason: "toolUse" });
         output = messages.slice(-2).map(m => m.content[0].text);
-        return answer("Payment cleared.", [{ entryId: "f1eef1ee", role: "custom", quote: "payment cleared." }]);
+        return answer("Build passed.", [{ entryId: "f1eef1ee", role: "custom", quote: "build passed." }]);
     }, { history });
     assert.match(output[0], /Earlier summary/);
     assert.match(output[0], /ba5eba11:reference/);
-    assert.doesNotMatch(output[0], /stale copy|Wait for finance/);
-    assert.match(output[1], /intercom_message.*Colleague: payment cleared/s);
+    assert.doesNotMatch(output[0], /stale copy|Wait for foo/);
+    assert.match(output[1], /intercom_message.*Colleague: build passed/s);
 });
 
 test("analyst scans follow the chosen revision across pages and can cite its shared ancestors", async t => {
     const history = [
-        { type: "message", id: "proposal", parentId: finance.entryId, message: fauxAssistantMessage("Check with support.") },
-        { type: "context_edit", id: "first", parentId: "proposal", targetId: "proposal", replacement: { content: "Check with sales." } },
-        { type: "message", id: "salesReply", parentId: "first", message: { role: "user", content: "No." } },
-        { type: "context_edit", id: "second", parentId: "proposal", targetId: "proposal", replacement: { content: "Check with legal." } },
-        { type: "message", id: "legalReply", parentId: "second", message: { role: "user", content: "Yes." } },
+        { type: "message", id: "proposal", parentId: opening.entryId, message: fauxAssistantMessage("Check with foo.") },
+        { type: "context_edit", id: "first", parentId: "proposal", targetId: "proposal", replacement: { content: "Check with bar." } },
+        { type: "message", id: "barReply", parentId: "first", message: { role: "user", content: "No." } },
+        { type: "context_edit", id: "second", parentId: "proposal", targetId: "proposal", replacement: { content: "Check with qux." } },
+        { type: "message", id: "quxReply", parentId: "second", message: { role: "user", content: "Yes." } },
     ];
     const result = await analyst(t, messages => {
         if (messages.length === 1) {
             return script(`
                 const all = await tools.session_entries();
-                const { entries: [hit] } = await tools.session_entries({query: "legal"});
+                const { entries: [hit] } = await tools.session_entries({keywords: "check qu*"});
                 let ambiguous;
                 try { await tools.session_entries({fromEntryId: hit.entryId}); } catch (e) { ambiguous = e.message; }
                 const scan = {fromEntryId: hit.entryId, leafId: hit.leafId, direction: "forward", limit: 1};
                 const first = await tools.session_entries(scan);
                 const next = await tools.session_entries({...scan, cursor: first.nextCursor});
                 const replies = await tools.session_entries({...scan, roles: ["user"]});
-                const sales = await tools.session_entries({entryId: hit.entryId, leafId: "salesReply"});
-                const earlier = await tools.session_entries({fromEntryId: hit.entryId, leafId: "salesReply", roles: ["user"]});
-                text({ count: all.entries.length, ambiguous, first, next, replies, sales, earlier });
+                const onBar = await tools.session_entries({entryId: hit.entryId, leafId: "barReply"});
+                const earlier = await tools.session_entries({fromEntryId: hit.entryId, leafId: "barReply", roles: ["user"]});
+                const context = await tools.session_entries({entryIds: [hit.entryId], around: 1, leafId: hit.leafId});
+                text({ count: all.entries.length, ambiguous, first, next, replies, onBar, earlier, context });
             `);
         }
         assert.equal(messages.length, 3, messages.at(-1).content[0].text);
         const observed = JSON.parse(messages.at(-1).content[0].text);
         assert.equal(observed.count, 5);
+        assert.deepEqual(observed.context.entries.map(e => e.text), ["Wait for foo.", "Check with qux.", "Yes."]);
         assert.match(observed.ambiguous, /Specify leafId/);
-        assert.equal(observed.first.entries[0].text, "Check with legal.");
+        assert.equal(observed.first.entries[0].text, "Check with qux.");
         assert.ok(observed.first.nextCursor);
         assert.equal(observed.next.entries[0].text, "Yes.");
         assert.equal(observed.next.nextCursor, undefined);
         assert.equal(observed.replies.entries[0].text, "Yes.");
-        assert.equal(observed.sales.entries[0].text, "Check with sales.");
+        assert.equal(observed.onBar.entries[0].text, "Check with bar.");
         const [shared] = observed.earlier.entries;
-        assert.equal(shared.entryId, finance.entryId);
-        assert.equal(shared.leafId, "salesReply");
-        return answer("Wait for finance.", [{ ...finance, leafId: shared.leafId }]);
+        assert.equal(shared.entryId, opening.entryId);
+        assert.equal(shared.leafId, "barReply");
+        return answer("Wait for foo.", [{ ...opening, leafId: shared.leafId }]);
     }, { history, selection: { scope: "all" } });
     assert.ok(!result.isError, result.content[0].text);
-    assert.equal(result.details.evidence[0].leafId, "salesReply");
+    assert.equal(result.details.evidence[0].leafId, "barReply");
+});
+
+test("the analyst can follow compact activity but cannot cite it as source text", async t => {
+    const call = fauxToolCall("exec", { code: "run()" });
+    const history = [
+        { type: "message", id: "request", parentId: opening.entryId, message: fauxAssistantMessage(call) },
+        { type: "message", id: "result", parentId: "request", message: { role: "toolResult", toolCallId: call.id,
+            toolName: "exec", isError: false, content: [{ type: "text", text: "9 tests passed" }] } },
+    ];
+    const result = await analyst(t, messages => {
+        if (messages.length === 1) return script(`
+            const { entries: [row] } = await tools.session_entries({compactTools: true, roles: ["assistant"]});
+            const { resultEntryId } = row.activity[0];
+            text((await tools.session_entries({entryId: resultEntryId})).entries[0].text);
+        `);
+        if (messages.length === 3) {
+            assert.equal(messages.at(-1).content[0].text, "9 tests passed");
+            return answer("Passed.", [{ entryId: "request", role: "assistant", quote: "resultEntryId=result" }]);
+        }
+        assert.equal(messages.at(-1).isError, true);
+        return answer("Passed.", [{ entryId: "result", role: "toolResult", quote: "9 tests passed" }]);
+    }, { history });
+    assert.ok(!result.isError, result.content[0].text);
+    assert.equal(result.details.evidence[0].entryId, "result");
 });
 
 test("a caller-selected leaf limits both analyst scans and citations", async t => {
     const history = ["left", "right"].map(id => ({
-        type: "message", id, parentId: finance.entryId, message: { role: "user", content: id },
+        type: "message", id, parentId: opening.entryId, message: { role: "user", content: id },
     }));
     const result = await analyst(t, messages => {
         if (messages.length === 1) return script('return await tools.session_entries({fromEntryId: "ba5eba11", leafId: "right"})');
         assert.equal(messages.at(-1).isError, true);
-        if (messages.length === 3) return answer("Wait.", [{ ...finance, leafId: "right" }]);
-        return answer("Wait.", [{ ...finance, leafId: "left" }]);
+        if (messages.length === 3) return answer("Wait.", [{ ...opening, leafId: "right" }]);
+        return answer("Wait.", [{ ...opening, leafId: "left" }]);
     }, { history, selection: { scope: "all", leafId: "left" } });
     assert.ok(!result.isError, result.content[0].text);
     assert.equal(result.details.evidence[0].leafId, "left");
@@ -263,30 +289,30 @@ test("rejects citations to another branch, incorrect roles, invented text and un
             { type: "text", text: "One part" }, { type: "text", text: "Another part" },
         ] } },
         { type: "message", id: "00000003", parentId: "00000002", message: { role: "user", content: [
-            { type: "text", text: "Not approved" }, { type: "text", text: "unless finance signs" },
+            { type: "text", text: "Not approved" }, { type: "text", text: "unless bar agrees" },
         ] } },
     ];
     const invalid = [
         answer("Proceed.", [{ entryId: "00000001", role: "user", quote: "Proceed now." }]),
-        answer("Proceed.", [{ entryId: "ba5eba11", role: "assistant", quote: "Wait for finance." }]),
+        answer("Proceed.", [{ entryId: "ba5eba11", role: "assistant", quote: "Wait for foo." }]),
         answer("Proceed.", [{ entryId: "ba5eba11", role: "user", quote: "Proceed now." }]),
         answer("Proceed.", [{ entryId: "00000002", role: "assistant", quote: "One part\nAnother part" }]),
-        answer("Proceed.", [{ entryId: "00000003", role: "user", quote: "approved\nunless finance" }]),
+        answer("Proceed.", [{ entryId: "00000003", role: "user", quote: "approved\nunless bar" }]),
         answer("Proceed.", [{ entryId: "ba5eba11", role: "user", quote: "entryId=ba5eba11" }]),
-        answer("Proceed [#99999].", [finance]),
-        answer('The user said "Proceed immediately."', [finance]),
+        answer("Proceed [#99999].", [opening]),
+        answer('The user said "Proceed immediately."', [opening]),
         answer("Proceed.", []),
     ];
     const rejections = [];
     const result = await analyst(t, messages => {
         if (messages.length > 1) rejections.push(messages.at(-1).isError);
-        return invalid.shift() ?? answer('The user said "Wait for finance."', [finance]);
+        return invalid.shift() ?? answer('The user said "Wait for foo."', [opening]);
     }, { history });
     assert.ok(!result.isError);
     assert.ok(!invalid.length && rejections.length && rejections.every(Boolean));
     assert.match(result.content[0].text, /\[#2\].*ba5eba11.*user/);
     assert.doesNotMatch(result.content[0].text, /Proceed|99999/);
-    assert.equal(result.details.evidence[0].quote, "Wait for finance.");
+    assert.equal(result.details.evidence[0].quote, "Wait for foo.");
 });
 
 test("reports a gap explicitly and never accepts an unstructured answer as evidence", async t => {

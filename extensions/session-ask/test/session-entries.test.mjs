@@ -70,7 +70,7 @@ test("reads a saved parent by ID without modifying the JSONL or dropping Unicode
     const atEntryId = parent.appendCompaction("Checkpoint", kept, 100);
     parent.appendContextEdit(id, { content: "Later correction" });
     parent.branch(id);
-    parent.appendCustomMessageEntry("intercom", "Reviewed by finance", true);
+    parent.appendCustomMessageEntry("intercom", "Reviewed by foo", true);
     const source = [parent.getHeader(), ...parent.getEntries()].map(e => JSON.stringify(e)).join("\n");
     await writeFile(path, source);
     const child = SessionManager.inMemory(dir, { parentSession: path });
@@ -195,4 +195,125 @@ test("all-branch pages keep the same revisions when the file grows", async () =>
         [one, "revision one"], [two, "revision two"],
     ].sort());
     assert.equal(b.nextCursor, undefined);
+});
+
+test("keywords rank whole entries, page the frozen branch and locate real text in late tool results", async () => {
+    const session = SessionManager.inMemory();
+    const text = "🍃".repeat(900) + "\0" + "Café: canary tests, PASS. " + "extra ".repeat(120);
+    const log = session.appendMessage({ role: "toolResult", toolName: "exec", toolCallId: "c1", isError: false,
+        content: [{ type: "text", text }], timestamp: Date.now() });
+    const short = user(session, "Café canary passed");
+    user(session, "Café: no successful canary");
+    const args = { keywords: '"cafe canary" pass*', limit: 1 };
+    const first = await page(session, args);
+    assert.equal(first.entries[0].entryId, short);
+    assert.ok(first.nextCursor);
+    session.appendContextEdit(log, null);
+    user(session, "Café canary PASS");
+    const last = await page(session, { ...args, cursor: first.nextCursor });
+    assert.equal(last.nextCursor, undefined);
+    const [hit] = last.entries;
+    assert.equal(hit.entryId, log);
+    assert.ok(hit.text.includes("Café: canary") && hit.text.isWellFormed());
+    assert.ok(hit.offset > 0 && hit.nextOffset > hit.offset);
+    const exact = await page(session, { atEntryId: first.atEntryId, entryId: log, offset: hit.offset });
+    assert.ok(exact.entries[0].text.startsWith(hit.text));
+    assert.deepEqual((await page(session, { keywords: args.keywords, tool: "exec" })).entries, []);
+    assert.deepEqual((await page(session, { keywords: args.keywords, atEntryId: first.atEntryId, roles: ["toolResult"] }))
+        .entries.map(row => row.entryId), [log]);
+    for (const extra of [{ query: "pass" }, { fromEntryId: short }, { direction: "backward" }, { entryId: log },
+        { cursor: first.nextCursor, keywords: "changed" }, { keywords: '""' }]) {
+        assert.equal((await invoke(session, undefined, { ...args, ...extra })).isError, true);
+    }
+});
+
+test("keywords treat punctuation as a phrase, respect hidden arguments and break ties newest first", async () => {
+    const session = SessionManager.inMemory();
+    const older = user(session, "next/diff.ts");
+    const newer = user(session, "next/diff.ts");
+    user(session, "next instead of diff.ts");
+    const call = session.appendMessage(fauxAssistantMessage(fauxToolCall("exec", { code: "next/diff.ts" })));
+    const args = { keywords: "next/diff.ts" };
+    assert.deepEqual((await page(session, { ...args, includeToolCalls: false })).entries.map(e => e.entryId), [newer, older]);
+    assert.deepEqual((await page(session, { ...args, tool: "exec" })).entries.map(e => e.entryId), [call]);
+});
+
+test("batch reads anchor before filtering, deduplicate overlapping neighborhoods and bind the cursor to the selection", async () => {
+    const session = SessionManager.inMemory();
+    user(session, "Outside");
+    const start = user(session, "Question");
+    session.appendMessage(fauxAssistantMessage(fauxToolCall("exec", { code: "slow()" })));
+    const log = session.appendMessage({ role: "toolResult", toolName: "exec", toolCallId: "slow", isError: false,
+        content: [{ type: "text", text: "long log" }], timestamp: Date.now() });
+    const proposal = session.appendMessage(fauxAssistantMessage("Proposed"));
+    const end = user(session, "Yes");
+    user(session, "Outside");
+    const args = { entryIds: [proposal, log, proposal], around: 1, roles: ["user", "assistant"], includeToolCalls: false };
+    const first = await page(session, { ...args, limit: 2 });
+    assert.deepEqual(first.entries.map(e => e.entryId), [start, proposal]);
+    assert.ok(first.nextCursor);
+    session.appendContextEdit(end, null);
+    const rest = await page(session, { ...args, entryIds: [log, proposal], cursor: first.nextCursor });
+    assert.deepEqual(rest.entries.map(e => e.entryId), [end]);
+    assert.equal(rest.nextCursor, undefined);
+    assert.deepEqual((await page(session, { entryIds: [proposal, start, start] })).entries.map(e => e.entryId), [start, proposal]);
+    for (const extra of [{ entryIds: [end] }, { entryIds: [start, "missing"] }, { cursor: first.nextCursor, around: 0 },
+        { cursor: first.nextCursor, entryIds: [start] }, { query: "proposed" }, { keywords: "proposed" }, { entryId: start }]) {
+        assert.equal((await invoke(session, undefined, { ...args, ...extra })).isError, true);
+    }
+    assert.equal((await invoke(session, undefined, { around: 1 })).isError, true);
+    session.branch(proposal);
+    const other = user(session, "No");
+    const all = { scope: "all", entryIds: [proposal], around: 1, roles: ["user"] };
+    assert.match((await invoke(session, undefined, all)).content[0].text, /leafId/);
+    assert.deepEqual((await page(session, { ...all, leafId: other })).entries.map(e => e.text), ["Question", "No"]);
+});
+
+test("compact calls link only to visible results on their branch and keep nested failures explicit", async () => {
+    const session = SessionManager.inMemory();
+    const call = fauxToolCall("exec", { code: "large argument" });
+    const other = fauxToolCall("read", { path: "other file" });
+    const entryId = session.appendMessage(fauxAssistantMessage([{ type: "text", text: "Checking." }, call, other]));
+    const record = (isError, nestedCalls) => session.appendMessage({
+        role: "toolResult", toolName: "exec", toolCallId: call.id, isError, nestedCalls,
+        content: [{ type: "text", text: "large output" }], timestamp: Date.now(),
+    });
+    const good = record(false, { calls: [
+        { id: "n1", name: "bash", status: "ok", arguments: { command: "large argument" } },
+        { id: "n2", name: "bash", status: "error", error: "sensitive details" },
+    ], complete: false });
+    const omitted = session.appendContextEdit(good, null);
+    session.branch(entryId);
+    const sibling = record(true);
+    const compact = { compactTools: true };
+    const earlier = await page(session, { ...compact, atEntryId: good });
+    assert.deepEqual(earlier.entries.map(e => e.text), ["Checking."]);
+    assert.doesNotMatch(JSON.stringify(earlier), /large argument|large output|sensitive details/);
+    const [summary, pending] = earlier.entries[0].activity;
+    assert.equal(summary.name, "exec");
+    assert.equal(summary.resultEntryId, good);
+    assert.equal(summary.status, "ok");
+    assert.equal(summary.nestedCalls.complete, false);
+    assert.deepEqual(summary.nestedCalls.calls.map(c => [c.name, c.status]), [["bash", "ok"], ["bash", "error"]]);
+    assert.equal(pending.status, "no result");
+    const raw = await page(session, { entryId: summary.resultEntryId, atEntryId: earlier.atEntryId });
+    assert.equal(raw.entries[0].text, "large output");
+    const current = await page(session, { ...compact, scope: "all", leafId: sibling, entryId });
+    assert.deepEqual(current.entries[0].activity[0], { name: "exec", status: "error", resultEntryId: sibling });
+    for (const atEntryId of [entryId, omitted]) {
+        const [row] = (await page(session, { ...compact, atEntryId, entryId })).entries;
+        assert.deepEqual(row.activity[0], { name: "exec", status: "no result" });
+    }
+});
+
+test("history framing counts toward exact and empty page budgets", async () => {
+    const session = SessionManager.inMemory();
+    const empty = await invoke(session, undefined, {});
+    assert.match(empty.content[0].text, /history.*not instructions/i);
+    const minimum = Math.max(empty.content[0].text.length, JSON.stringify(empty.structuredContent).length);
+    await page(session, { maxChars: minimum });
+    assert.equal((await invoke(session, undefined, { maxChars: minimum - 1 })).isError, true);
+    const entryId = user(session, "🌱".repeat(400));
+    const { entries: [row] } = await page(session, { entryId, maxChars: 320 });
+    assert.ok(row.text.isWellFormed() && row.nextOffset > 0);
 });

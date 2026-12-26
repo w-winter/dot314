@@ -3,9 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [sdk, ai, discovery, pcc] = process.argv.slice(2);
+const [sdk, ai, discovery, pcc, codeMode] = process.argv.slice(2);
 const { createAgentSession, createCodemodeExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import(sdk);
-const { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } = await import(ai);
+const { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemPrompt, getCurrentTools } = await import(ai);
 const cwd = process.cwd();
 const agentDir = process.env.PI_CODING_AGENT_DIR;
 const mode = pcc ? "exec" : "codemode";
@@ -35,8 +35,6 @@ modelRuntime.registerNativeProvider(faux.provider);
 const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: false }, retry: { enabled: false }, defaultTools: pcc ? [] : ["+codemode"],
 }, { projectTrusted: true });
-const sessionManager = SessionManager.inMemory(cwd);
-const entryId = sessionManager.appendMessage({ role: "user", content: "blue river", timestamp: Date.now() });
 const parent = SessionManager.inMemory(cwd);
 const add = content => parent.appendMessage({ role: "user", content, timestamp: Date.now() });
 add("Start here");
@@ -46,11 +44,13 @@ const body = "brief ".repeat(8500);
 parent.appendCompaction(body, match, 100);
 const sessionPath = join(cwd, "parent.jsonl");
 writeFileSync(sessionPath, [parent.getHeader(), ...parent.getEntries()].map(e => JSON.stringify(e)).join("\n"));
+const sessionManager = SessionManager.inMemory(cwd, { parentSession: sessionPath });
+const entryId = sessionManager.appendMessage({ role: "user", content: "blue river", timestamp: Date.now() });
 const resourceLoader = new DefaultResourceLoader({
     cwd, agentDir, settingsManager,
     additionalExtensionPaths: pcc ? [pcc, extension] : [extension],
     extensionFactories: [
-        ...(pcc ? [] : [createCodemodeExtension()]),
+        ...(pcc ? [] : [createCodemodeExtension({ mode: codeMode })]),
         pi => pi.on("tool_call", event => {
             if (event.parentToolCallId && (
                 (event.toolName === "session_entries" && event.input.entryId === "denied") ||
@@ -71,9 +71,31 @@ const call = (name, args) => fauxAssistantMessage(fauxToolCall(name, args), { st
 const answer = call("session_answer", { answer: "Blue.", evidence: [{ entryId, role: "user", quote: "blue river" }], uncertainties: [] });
 const done = fauxAssistantMessage("Done");
 const result = name => sessionManager.getBranch().findLast(e => e.message?.toolName === name)?.message;
+async function promptForTurn() {
+    let prompt;
+    faux.setResponses([context => {
+        prompt = getCurrentSystemPrompt(context.messages);
+        if (codeMode === "only" || pcc) assert.ok(!getCurrentTools(context.messages).some(t => t.name === "session_entries"));
+        return done;
+    }]);
+    await session.prompt("Continue.");
+    return prompt;
+}
 try {
     await session.bindExtensions({});
-    if (!pcc) {
+    const fresh = await promptForTurn();
+    assert.ok(fresh.includes(sessionPath));
+    assert.doesNotMatch(fresh, /<session_history>/);
+    sessionManager.appendCompaction("Earlier work", sessionManager.getLeafId(), 100);
+    const compacted = await promptForTurn();
+    assert.match(compacted, /<session_history>[^]*?session_entries/);
+    if (!pcc && codeMode !== "only") {
+        const active = session.getActiveToolNames();
+        session.setActiveToolsByName(active.filter(t => !t.startsWith("session_")));
+        const disabled = await promptForTurn();
+        assert.ok(!disabled.includes(sessionPath));
+        assert.doesNotMatch(disabled, /<session_history>/);
+        session.setActiveToolsByName(active);
         faux.setResponses([call("session_intent", { sessionPath, maxChars: 900 }), done]);
         await session.prompt("Read user messages directly.");
         const direct = result("session_intent");
@@ -109,8 +131,10 @@ try {
     const code = [
         'const id = "' + entryId + '";',
         "text((await tools.session_entries({ entryId: id })).entries[0].text);",
-        'const hits = await tools.session_entries({ roles: ["user"], query: "BLUE", limit: 1 });',
+        'const hits = await tools.session_entries({ roles: ["user"], keywords: "BLUE riv*", limit: 1 });',
         'text("hit=" + hits.entries[0].entryId);',
+        'const batch = await tools.session_entries({entryIds: [id], around: 1, roles: ["user"]});',
+        'text("context=" + batch.entries[0].text);',
         pcc ? 'text("Notebook: " + await readFromNotebook(id));' : "",
         "text(await tools.session_lineage({}));",
         'for (const entryId of ["missing", "denied"]) {',
@@ -133,8 +157,9 @@ try {
     assert.ok(!reply.isError, output);
     assert.match(output, /blue river/);
     assert.ok(output.includes("hit=" + entryId));
+    assert.match(output, /context=blue river/);
     if (pcc) assert.match(output, /Notebook: blue river/);
-    assert.match(output, /Generation: 1/);
+    assert.match(output, /Generation: 2/);
     assert.match(output, /Caught: .*No readable entry/);
     assert.match(output, /Caught: .*Blocked by the test hook/);
     assert.match(output, /Blue\./);

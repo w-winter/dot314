@@ -170,7 +170,9 @@ export function selectedPath(manager: Manager, atEntryId: string | null, signal?
         signal?.throwIfAborted();
         if (entry.type === "context_edit") edits.set(entry.targetId, entry);
     }
-    return { branch, edits, checkpoint: getLatestCompactionEntry(branch) };
+    const checkpoint = getLatestCompactionEntry(branch);
+    const cut = checkpoint ? branch.findIndex(entry => entry.id === checkpoint.firstKeptEntryId) : 0;
+    return { branch, edits, checkpoint, cut };
 }
 
 /** Freeze the active tip and the append-only file boundary so even an all-branch cursor keeps the original leaves. */
@@ -194,8 +196,7 @@ export function renderTranscript(manager: Manager, selection: TranscriptSelectio
     for (const leafId of selectedLeaves(tip, entries, selection)) {
         // Narrow within the caller's selection before shared revisions are deduplicated.
         if (options.onlyLeafId !== undefined && leafId !== options.onlyLeafId) continue;
-        const { branch, checkpoint, edits } = selectedPath(manager, leafId, signal);
-        const cut = checkpoint ? branch.findIndex(entry => entry.id === checkpoint.firstKeptEntryId) : 0;
+        const { branch, cut, edits } = selectedPath(manager, leafId, signal);
         for (const [i, source] of branch.entries()) {
             signal?.throwIfAborted();
             if (entryId !== undefined && source.id !== entryId) continue;

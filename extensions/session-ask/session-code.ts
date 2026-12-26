@@ -13,12 +13,13 @@ export function sessionCodeTool(maxChars: number) {
     return {
         name: "codemode",
         description: "Run JavaScript over the selected transcript. Only text(value) and return reach you. " +
-            "const {entries, nextCursor} = await tools.session_entries({query:'term'}); " +
-            "Each entry has entryId, index, role, timestamp, text, offset, compacted, optional nextOffset, tools, label, leafId. " +
-            "Pass either {entryId, offset?, leafId?} for one entry, or scan options: query (literal, case insensitive, preview around first hit), " +
-            "roles (array using session_answer role names), tool (name), fromEntryId (inclusive, with leafId if ambiguous), direction ('backward' by default or 'forward'), limit, cursor. " +
-            "Repeat with cursor:nextCursor for more entries. Use entryId with offset:0 then nextOffset for full text. " +
-            `Both forms take maxChars (default ${defaultChars}, up to ${maxChars}) and includeToolCalls:false to omit assistant tool calls. No filesystem or other tools.`,
+            "const {entries, nextCursor} = await tools.session_entries({keywords:'term'}); " +
+            "Each entry has entryId, index, role, timestamp, text, offset, compacted, optional nextOffset, tools, label, leafId, activity. " +
+            "Read one with {entryId, offset?} (start at 0 then nextOffset). Or use entryIds (array) with around (neighbors per side, counted after filters); choose leafId across branches. " +
+            'Search with keywords (all words, "phrases", prefix*) or query (literal, case insensitive). Only literal or plain scans take fromEntryId (inclusive) and direction (backward or forward). ' +
+            "Batches and scans take roles (array of session_answer roles), tool, limit, cursor:nextCursor. " +
+            "compactTools:true folds results into assistant activity with resultEntryId. includeToolCalls:false hides calls instead. " +
+            `maxChars defaults to ${defaultChars}, up to ${maxChars}. No filesystem or other tools.`,
         parameters: codeParameters,
         constrainedSampling: { type: "grammar", variants: { openai_lark: CODEMODE_SOURCE_GRAMMAR } },
     } satisfies Tool;

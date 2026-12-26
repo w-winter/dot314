@@ -24,9 +24,9 @@ test("native codemode runs Session Ask through Pi's nested tool hooks", t => {
     run(t, ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", 'await describeTool("session_intent")']);
 });
 
-test("installed Pi exposes session_intent in compact API discovery and returns structured pages", {
+test("installed Pi in Code Mode only exposes history through scripts with structured pages", {
     skip: !existsSync(installed[0]) && "Requires an installed Pi SDK",
-}, t => run(t, [...installed, 'await api("session_intent")']));
+}, t => run(t, [...installed, 'await api("session_intent")', "", "only"]));
 
 test("PCC exec and notebooks filter intent pages and wait for a slow analyst", {
     skip: !existsSync(pcc) && "Requires an installed pi-codex-conversion",

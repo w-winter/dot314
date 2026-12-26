@@ -5,7 +5,7 @@ import { Check } from "typebox/value";
 import { moveBeforeSplitSurrogate } from "../_shared/compaction-serialization.ts";
 import { readGroundedSummaryBody } from "../_shared/grounded-compaction-record.ts";
 import { readPromptExpansion } from "../_shared/prompt-expansion.ts";
-import { DEFAULT_EXCERPT_CHARS, DEFAULT_PAGE_CHARS, fit, requireSpace, sourceFields } from "./retrieval.ts";
+import { DEFAULT_EXCERPT_CHARS, DEFAULT_PAGE_CHARS, fit, HISTORY_NOTICE, requireSpace, sourceFields } from "./retrieval.ts";
 import { renderBody, selectedPath } from "./session-transcript.mts";
 
 const parts = ["messages", "summary"] as const;
@@ -115,7 +115,7 @@ function formatItem(item: UserItem, opening = false) {
 }
 
 function formatPage(page: Page) {
-    let header = "sessionId=" + page.sessionId + " atEntryId=" + page.atEntryId + " part=" + page.part;
+    let header = HISTORY_NOTICE + "\nsessionId=" + page.sessionId + " atEntryId=" + page.atEntryId + " part=" + page.part;
     if (page.summaryEntryId) header += " summaryEntryId=" + page.summaryEntryId;
     if ("nextCursor" in page) header += "\nnextCursor=" + page.nextCursor + " (pass as cursor to continue)";
     if (page.part === "summary") return header + "\n\n" + (page.text ?? "No compaction summary at this point.");
