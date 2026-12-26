@@ -1,7 +1,6 @@
 ---
-disable-model-invocation: true
 name: session-retrieval
-description: "Search and inspect past local agent sessions (Pi, Claude Code, Codex, Antigravity) using session-index (SQLite FTS5) and session-view."
+description: Search and inspect other local agent sessions when the user asks to find, recall, or continue something from them.
 ---
 
 # session-retrieval
