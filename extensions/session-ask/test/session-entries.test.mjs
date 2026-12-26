@@ -269,6 +269,29 @@ test("batch reads anchor before filtering, deduplicate overlapping neighborhoods
     assert.deepEqual((await page(session, { ...all, leafId: other })).entries.map(e => e.text), ["Question", "No"]);
 });
 
+test("unreadable IDs are all named, with the branch that holds each one", async () => {
+    const session = SessionManager.inMemory();
+    const fork = user(session, "Fork point");
+    const proposal = session.appendMessage(fauxAssistantMessage("Proposal"));
+    const reply = user(session, "Yes");
+    session.branch(fork);
+    const withdrawn = user(session, "Withdrawn");
+    session.appendContextEdit(withdrawn, null);
+    user(session, "Later branch");
+
+    const failed = await invoke(session, undefined, { entryIds: [fork, proposal, reply, withdrawn, "0badc0de"] });
+    assert.equal(failed.isError, true);
+    const message = failed.content[0].text;
+    assert.ok(message.includes(`On the branch ending at ${reply}: ${[proposal, reply].sort().join(", ")}`), message);
+    assert.match(message, /Not in this session: 0badc0de/);
+    assert.match(message, new RegExp(`not readable here[^.]*: ${withdrawn}`));
+    assert.doesNotMatch(message, new RegExp(fork));
+    assert.match((await invoke(session, proposal)).content[0].text, new RegExp(`branch ending at ${reply}`));
+    // The named branch is enough to read every entry in one call.
+    const read = await page(session, { atEntryId: reply, entryIds: [fork, proposal, reply] });
+    assert.deepEqual(read.entries.map(e => e.entryId), [fork, proposal, reply]);
+});
+
 test("compact calls link only to visible results on their branch and keep nested failures explicit", async () => {
     const session = SessionManager.inMemory();
     const call = fauxToolCall("exec", { code: "large argument" });

@@ -160,7 +160,7 @@ try {
     assert.match(output, /context=blue river/);
     if (pcc) assert.match(output, /Notebook: blue river/);
     assert.match(output, /Generation: 2/);
-    assert.match(output, /Caught: .*No readable entry/);
+    assert.match(output, /Caught: .*Not in this session: missing/);
     assert.match(output, /Caught: .*Blocked by the test hook/);
     assert.match(output, /Blue\./);
     assert.ok(reply.nestedCalls.calls.some(c => c.name === "session_ask" && c.status === "ok"));

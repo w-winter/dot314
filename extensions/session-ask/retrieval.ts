@@ -135,7 +135,43 @@ export type Transcript = {
     selection: TranscriptSelection;
     entriesFor: (leafId?: string) => RenderedEntry[];
     activityFor: (entry: RenderedEntry) => Activity[] | undefined;
+    /** Say why entries are missing from the view through `leafId` (or the selection): another branch, this scope, or not in the session. */
+    describeMissing: (ids: readonly string[], leafId?: string) => string;
 };
+
+type Manager = ExtensionContext["sessionManager"];
+
+/** For entries on other branches, name the newest leaf whose branch holds each one, so one read can include them all. */
+function branchesHolding(manager: Manager, ids: readonly string[]): Map<string, string[]> {
+    const entries = manager.getEntries();
+    const parents = new Set(entries.map(entry => entry.parentId));
+    const byLeaf = new Map<string, string[]>();
+    let remaining = ids;
+    for (const leaf of entries.filter(entry => !parents.has(entry.id)).reverse()) {
+        if (!remaining.length) break;
+        const branch = new Set(manager.getBranch(leaf.id).map(entry => entry.id));
+        const held = remaining.filter(id => branch.has(id));
+        if (held.length) byLeaf.set(leaf.id, held);
+        remaining = remaining.filter(id => !branch.has(id));
+    }
+    return byLeaf;
+}
+
+/** `path` is the tip of the one branch in view, or null when every branch is in view. */
+function describeMissing(manager: Manager, path: string | null, ids: readonly string[]): string {
+    const onPath = new Set(path === null ? [] : manager.getBranch(path).map(entry => entry.id));
+    const absent = ids.filter(id => !manager.getEntry(id));
+    const present = ids.filter(id => manager.getEntry(id));
+    const hidden = present.filter(id => path === null || onPath.has(id));
+    const elsewhere = present.filter(id => path !== null && !onPath.has(id));
+    const parts = [...branchesHolding(manager, elsewhere)].map(([leaf, held]) => `On the branch ending at ${leaf}: ${held.join(", ")}.`);
+    if (elsewhere.length) parts.push("Select that branch with atEntryId, or with leafId under scope all.");
+    if (hidden.length) {
+        parts.push(`On the selected branch but not readable here (outside this scope, removed by a context edit, or without text): ${hidden.join(", ")}.`);
+    }
+    if (absent.length) parts.push(`Not in this session: ${absent.join(", ")}.`);
+    return parts.join(" ");
+}
 
 function scanKey(sessionId: string, snapshot: Snapshot, selection: TranscriptSelection, request: Request) {
     const { scope = "branch", leafId } = selection;
@@ -189,16 +225,23 @@ export function selectTranscript(
         }
         return calls.get(entry.id);
     }
-    return { sessionId, snapshot, selection, entriesFor, activityFor };
+    function describeMissingIds(ids: readonly string[], leafId = selection.leafId) {
+        const path = leafId ?? selection.atEntryId ?? (selection.scope === "all" ? null : snapshot.tip);
+        return describeMissing(manager, path, ids);
+    }
+    return { sessionId, snapshot, selection, entriesFor, activityFor, describeMissing: describeMissingIds };
 }
 
-function startPosition(entries: RenderedEntry[], request: Request) {
+/** Builds the error for IDs that the selected view cannot read. */
+type Unreadable = (ids: readonly string[]) => Error;
+
+function startPosition(entries: RenderedEntry[], request: Request, unreadable: Unreadable) {
     const { resume, entryId, fromEntryId, direction } = request;
     if (resume) return resume.position;
     const start = entryId ?? fromEntryId;
     if (!start) return direction === "forward" ? 0 : entries.length - 1;
     const matches = entries.filter(entry => entry.id === start);
-    if (!matches.length) throw new Error("No readable entry in the selected scope: " + start);
+    if (!matches.length) throw unreadable([start]);
     if (matches.length > 1) {
         throw new Error("Multiple revisions of " + start + ". Specify leafId: " + matches.map(entry => entry.leafId).join(", "));
     }
@@ -238,7 +281,7 @@ function mergeWindow(windows: Window[], start: number, end: number) {
 }
 
 // Anchor on the original path, but measure and merge windows in the filtered sequence.
-function batchRows(entries: RenderedEntry[], ids: string[], request: Request, signal?: AbortSignal): Match[] {
+function batchRows(entries: RenderedEntry[], ids: string[], request: Request, unreadable: Unreadable, signal?: AbortSignal): Match[] {
     const wanted = new Set(ids);
     const found = new Set<string>();
     const visible: Match[] = [];
@@ -256,16 +299,18 @@ function batchRows(entries: RenderedEntry[], ids: string[], request: Request, si
         }
         if (text !== undefined) visible.push({ entry, text, position });
     }
-    const missing = ids.find(id => !found.has(id));
-    if (missing) throw new Error("No readable entry in the selected scope: " + missing);
+    const missing = ids.filter(id => !found.has(id));
+    if (missing.length) throw unreadable(missing);
     return windows.flatMap(({ start, end }) => visible.slice(start, end));
 }
 
-function* matchingRows(entries: RenderedEntry[], request: Request, limit: number, signal?: AbortSignal): Generator<Match> {
+function* matchingRows(
+    entries: RenderedEntry[], request: Request, limit: number, unreadable: Unreadable, signal?: AbortSignal,
+): Generator<Match> {
     const start = request.resume?.position ?? 0;
     if (request.resume && start >= entries.length) throw new Error("Invalid entries cursor position");
     if (request.entryIds) {
-        for (const row of batchRows(entries, request.entryIds, request, signal)) {
+        for (const row of batchRows(entries, request.entryIds, request, unreadable, signal)) {
             if (row.position >= start) yield row;
         }
         return;
@@ -278,14 +323,14 @@ function* matchingRows(entries: RenderedEntry[], request: Request, limit: number
         }
         return;
     }
-    yield* scanRows(entries, request, signal);
+    yield* scanRows(entries, request, unreadable, signal);
 }
 
-function* scanRows(entries: RenderedEntry[], request: Request, signal?: AbortSignal): Generator<Match> {
+function* scanRows(entries: RenderedEntry[], request: Request, unreadable: Unreadable, signal?: AbortSignal): Generator<Match> {
     const { query } = request;
     const step = request.direction === "forward" ? 1 : -1;
     const pattern = query && new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
-    for (let i = startPosition(entries, request); i >= 0 && i < entries.length; i += step) {
+    for (let i = startPosition(entries, request, unreadable); i >= 0 && i < entries.length; i += step) {
         signal?.throwIfAborted();
         const entry = entries[i];
         const text = selectedText(entry, request);
@@ -352,7 +397,8 @@ export function readEntryPage(transcript: Transcript, request: Request, limits: 
     const maxChars = Math.min(request.maxChars ?? DEFAULT_PAGE_CHARS, limits.toolResultMaxChars);
     const cap = request.query || request.keywords ? limits.maxSearchResults : limits.maxReadEntries;
     const limit = Math.min(request.limit ?? cap, cap);
-    const rows = matchingRows(entries, request, limit, signal);
+    const unreadable: Unreadable = ids => new Error(transcript.describeMissing(ids, request.leafId));
+    const rows = matchingRows(entries, request, limit, unreadable, signal);
     let next = rows.next();
     let json = 0;
     let readable = 0;

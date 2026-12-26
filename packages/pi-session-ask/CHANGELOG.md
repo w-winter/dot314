@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When `session_entries` cannot read requested entry IDs, the error lists every one, grouped by cause: on another branch (with the last entry of that branch), outside the selected scope, or absent from the session.
+
 ## 0.4.0
 
 - **Breaking:** `session_entries` replaces `session_read`. In prompts and scripts, use `session_entries({ entryId })` for one message. Scripts receive a page instead of a string: read `page.entries[0].text` and pass that entry's `nextOffset` as `offset` for more. The default budget is 12,000 characters including metadata (previously 4,000 characters of text).
