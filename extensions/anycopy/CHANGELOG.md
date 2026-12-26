@@ -1,10 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.10] - 2026-12-26
 
 ### Added
 - `Shift+M` switches assistant rows between `assistant:` and the name of the model that was selected for each reply. Configurable via `keys.toggleModelNames`
 - `copyModelNames` config option: when `true`, copies of 2 or more nodes label each assistant reply with its model name in place of `assistant:`
+
+## [0.3.9] - 2026-12-14
+
+### Added
+- `layout.initialFocus` config option: choose whether anycopy opens in the `tree` or `preview` layout. Defaults to `tree`
 
 ## [0.3.8]
 
