@@ -25,6 +25,7 @@ Defaults (customizable in `config.json`):
 | `Shift+L` | Label node (native tree behavior) |
 | `Shift+T` | Toggle label timestamps for labeled nodes |
 | `Shift+Ctrl+T` | Toggle node creation timestamps |
+| `Shift+M` | Toggle assistant rows between `assistant:` and the model name |
 | `Shift+Up` / `Shift+Down` | Scroll node preview by line |
 | `Shift+PageUp` / `Shift+PageDown` | Page through node preview |
 | `?` | Show available anycopy and native tree keybindings |
@@ -45,7 +46,7 @@ Notes:
 - `?` lists the anycopy and native tree keybindings available in the overlay
 - An optional Pi shortcut opens anycopy without clearing the editor draft. This copy-only view keeps `Shift+C` available; use `/anycopy` when you want `Enter` to navigate the session tree
 - Custom session entries use readable labeled content in previews and clipboard output. Timestamps in custom session entries use the local time zone
-- Single-node copies use just that node's content; role prefixes like `user:` or `assistant:` are only added when copying 2 or more nodes
+- Single-node copies use just that node's content. Role prefixes like `user:` or `assistant:` are only added when copying 2 or more nodes. Set `copyModelNames` to `true` to label assistant replies with their model name, such as `claude-opus-4-6:`
 - When copying multiple selected nodes, they are auto-sorted chronologically by position in the session tree, not by selection order
 - `Shift+A`/`Shift+C` multi-select copy behavior is unchanged by navigation support, while plain space remains available for search queries
 - `/anycopy` opens over the session view, so widgets above the editor do not reduce the space available to its preview
@@ -55,6 +56,8 @@ Notes:
 - `Shift+Ctrl+T` shows each node's creation time right-aligned at the far right of each visible tree row
 - Nodes without a creation time show no timestamp
 - Timestamps use a compact format: same-day `HH:MM`, same-year `M/D HH:MM`, cross-year `YY/M/D HH:MM`
+- `Shift+M` is configurable via `keys.toggleModelNames` in `config.json`. To use Cmd on macOS, write it as `super`, for example `super+shift+m`; your terminal must pass Cmd key combinations through to Pi
+- `Shift+M` labels each assistant row with the model selected for that reply, without the provider: a reply from `anthropic/claude-opus-4-6` shows `claude-opus-4-6:`
 - Label edits are persisted via `pi.setLabel(...)`
 - [Folded](https://github.com/badlogic/pi-mono/blob/09e9de5749193beab234f30ed220a77f3d91cfad/packages/coding-agent/docs/tree.md#controls) branches are persisted by default in hidden `/anycopy` session entries, so closing/reopening `/anycopy`, switching to a sibling branch, or revisiting the session later restores the same folded view until you explicitly unfold it again
 - Search and filter changes still reset the live overlay's fold state temporarily; reopening `/anycopy` restores the persisted folded branches
@@ -67,6 +70,7 @@ Edit `~/.pi/agent/extensions/anycopy/config.json`:
   - one of: `default` | `no-tools` | `user-only` | `labeled-only` | `all`
 - `hiddenCustomTypes`: custom message type names to hide in default and no-tools views. Names match the entry's `customType` exactly and case-sensitively, for example `["background-status", "tool-diagnostics"]`. Defaults to `[]`. Each name must be a nonblank string.
 - `persistFoldState`: whether `/anycopy` persists folded branches across reopenings and later sessions; defaults to `true`; when disabled, `/anycopy` does not read or write hidden fold-state session entries
+- `copyModelNames`: whether copies of 2 or more nodes label each assistant reply with the model selected for it, without the provider, in place of `assistant:`. Must be `true` or `false`; defaults to `false`. `Shift+M` changes only the tree rows
 - `shortcut`: optional Pi shortcut that opens copy-only anycopy without clearing the current editor draft. Set it to a key such as `ctrl+shift+c`, or leave it as `null`
 - `hints.mode`: `full` displays shortcut hints below the tree, while `compact` uses one status row for help and Enter guidance
 - `layout.treeFocusTreeRatio`: fraction of pane rows used by the tree in tree-focused mode; must be greater than `0` and less than `1`
@@ -79,6 +83,7 @@ Edit `~/.pi/agent/extensions/anycopy/config.json`:
   "treeFilterMode": "default",
   "hiddenCustomTypes": [],
   "persistFoldState": true,
+  "copyModelNames": false,
   "shortcut": null,
   "hints": {
     "mode": "full"
@@ -94,6 +99,7 @@ Edit `~/.pi/agent/extensions/anycopy/config.json`:
     "clear": "shift+x",
     "toggleLabelTimestamps": "shift+t",
     "toggleEntryTimestamps": "shift+ctrl+t",
+    "toggleModelNames": "shift+m",
     "scrollUp": "shift+up",
     "scrollDown": "shift+down",
     "pageUp": "shift+pageup",

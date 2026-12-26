@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `Shift+M` switches assistant rows between `assistant:` and the name of the model that was selected for each reply. Configurable via `keys.toggleModelNames`
+- `copyModelNames` config option: when `true`, copies of 2 or more nodes label each assistant reply with its model name in place of `assistant:`
+
 ## [0.3.8]
 
 ### Fixed

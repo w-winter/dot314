@@ -9,6 +9,7 @@ export type AnycopyHelpKeys = {
 	clear: string;
 	toggleLabelTimestamps: string;
 	toggleEntryTimestamps: string;
+	toggleModelNames: string;
 	scrollDown: string;
 	scrollUp: string;
 	pageDown: string;
@@ -96,6 +97,7 @@ export const buildKeyHelpRows = (
 		{ keys: effectiveKeys("app.tree.editLabel"), label: "edit label" },
 		{ keys: [keys.toggleLabelTimestamps], label: "toggle label timestamps" },
 		{ keys: [keys.toggleEntryTimestamps], label: "toggle entry timestamps" },
+		{ keys: [keys.toggleModelNames], label: "toggle model names on assistant rows" },
 		{ keys: [keys.help], label: "show or close this help" },
 	].filter((row) => row.keys.some((key) => key.trim().length > 0));
 };

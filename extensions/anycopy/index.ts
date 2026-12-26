@@ -12,6 +12,7 @@
  *   Shift+L   - label node
  *   Shift+T   - toggle label timestamps for labeled nodes
  *   Shift+Ctrl+T - toggle entry-created timestamps for visible tree rows
+ *   Shift+M   - toggle assistant rows between "assistant" and the replying model's name
  *   Shift+↑/↓ - scroll preview
  *   Shift+PageUp/PageDown - page preview
  *   ?         - show effective native tree and anycopy actions
@@ -48,6 +49,7 @@ import { homedir } from "os";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 
+import { getAssistantModelName, installAssistantModelLabels } from "./assistant-model-label.ts";
 import { formatCustomEntryContent, formatCustomEntryPreview } from "./custom-entry.ts";
 import { createAnycopyEnterNavigationLauncher, runAnycopyEnterNavigation } from "./enter-navigation.ts";
 import { getKeyHelpWindow, renderKeyHelpLines } from "./key-help.ts";
@@ -105,6 +107,7 @@ type anycopyKeyConfig = {
 	clear: string;
 	toggleLabelTimestamps: string;
 	toggleEntryTimestamps: string;
+	toggleModelNames: string;
 	scrollDown: string;
 	scrollUp: string;
 	pageDown: string;
@@ -130,6 +133,7 @@ type anycopyConfig = {
 	treeFilterMode?: TreeFilterMode;
 	hiddenCustomTypes?: string[];
 	persistFoldState?: boolean;
+	copyModelNames?: unknown;
 };
 
 type anycopyRuntimeConfig = {
@@ -141,6 +145,7 @@ type anycopyRuntimeConfig = {
 	treeFilterMode: TreeFilterMode;
 	hiddenCustomTypes: string[];
 	persistFoldState: boolean;
+	copyModelNames: boolean;
 };
 
 type BranchSummarySettingsFile = {
@@ -155,6 +160,7 @@ const DEFAULT_KEYS: anycopyKeyConfig = {
 	clear: "shift+x",
 	toggleLabelTimestamps: "shift+t",
 	toggleEntryTimestamps: "shift+ctrl+t",
+	toggleModelNames: "shift+m",
 	scrollDown: "shift+down",
 	scrollUp: "shift+up",
 	pageDown: "shift+pagedown",
@@ -168,6 +174,7 @@ const DEFAULT_LAYOUT_RATIOS: PaneLayoutRatios = { tree: 0.85, preview: 0.15 };
 const DEFAULT_INITIAL_PANE_FOCUS: PaneFocus = "tree";
 const DEFAULT_TREE_FILTER_MODE: TreeFilterMode = "default";
 const DEFAULT_PERSIST_FOLD_STATE = true;
+const DEFAULT_COPY_MODEL_NAMES = false;
 const DEFAULT_SHORTCUT = null;
 const DEFAULT_HINT_MODE: HintMode = "full";
 
@@ -208,6 +215,7 @@ const loadConfig = (): anycopyRuntimeConfig => {
 			treeFilterMode: DEFAULT_TREE_FILTER_MODE,
 			hiddenCustomTypes: [],
 			persistFoldState: DEFAULT_PERSIST_FOLD_STATE,
+			copyModelNames: DEFAULT_COPY_MODEL_NAMES,
 		};
 	}
 
@@ -240,6 +248,10 @@ const loadConfig = (): anycopyRuntimeConfig => {
 		throw new Error('layout.initialFocus must be "tree" or "preview"');
 	}
 	const hiddenCustomTypes = parseHiddenCustomTypes(parsed.hiddenCustomTypes);
+	const copyModelNames = parsed.copyModelNames ?? DEFAULT_COPY_MODEL_NAMES;
+	if (copyModelNames !== true && copyModelNames !== false) {
+		throw new Error("copyModelNames must be true or false");
+	}
 	return {
 		keys,
 		shortcut,
@@ -249,6 +261,7 @@ const loadConfig = (): anycopyRuntimeConfig => {
 		treeFilterMode,
 		hiddenCustomTypes,
 		persistFoldState,
+		copyModelNames,
 	};
 };
 
@@ -276,8 +289,10 @@ const clipTextForPreview = (text: string): string => {
 	return `${text.slice(0, MAX_PREVIEW_CHARS)}\n… [truncated]`;
 };
 
-/** Role/type label for clipboard display */
-const getEntryRoleLabel = (entry: SessionEntry): string => {
+/** Role/type label for clipboard display; with `copyModelNames`, assistant replies use their model name */
+const getEntryRoleLabel = (entry: SessionEntry, copyModelNames: boolean): string => {
+	const modelName = copyModelNames ? getAssistantModelName(entry) : undefined;
+	if (modelName !== undefined) return modelName;
 	if (entry.type === "message") {
 		return (entry.message as { role?: string }).role ?? "message";
 	}
@@ -428,12 +443,13 @@ const getTreeListInternals = (treeList: anycopyTreeList): anycopyTreeListInterna
 const buildClipboardText = (
 	nodes: SessionTreeNode[],
 	nodeById: ReadonlyMap<string, SessionTreeNode>,
+	copyModelNames: boolean,
 ): string => {
 	const formatNode = (node: SessionTreeNode, includeRole: boolean): string => {
 		const toolPair = formatToolCallResultForClipboard(node.entry, nodeById);
 		if (toolPair) return toolPair;
 		const content = getEntryContent(node.entry);
-		return includeRole ? `${getEntryRoleLabel(node.entry)}:\n\n${content}` : content;
+		return includeRole ? `${getEntryRoleLabel(node.entry, copyModelNames)}:\n\n${content}` : content;
 	};
 	if (nodes.length === 1) return formatNode(nodes[0]!, false);
 	return nodes.map((node) => formatNode(node, true)).join("\n\n---\n\n");
@@ -443,6 +459,7 @@ class anycopyOverlay implements Focusable {
 	private selectedNodeIds = new Set<string>();
 	private rangeSelection: { anchorId: string; baselineIds: Set<string> } | null = null;
 	private showEntryTimestamps = false;
+	private showModelNames = false;
 	private flashMessage: string | null = null;
 	private flashTimer: ReturnType<typeof setTimeout> | null = null;
 	private _focused = false;
@@ -471,6 +488,7 @@ class anycopyOverlay implements Focusable {
 		private keybindings: KeybindingsManager,
 		private hintMode: HintMode,
 		private navigationAvailable: boolean,
+		private copyModelNames: boolean,
 		private onExplicitFoldMutation: ((
 			beforeTransientFoldedNodeIds: string[],
 			afterTransientFoldedNodeIds: string[],
@@ -543,6 +561,12 @@ class anycopyOverlay implements Focusable {
 		}
 		if (matchesKey(data, this.keys.toggleEntryTimestamps as MatchesKeyId)) {
 			this.showEntryTimestamps = !this.showEntryTimestamps;
+			this.requestRender();
+			return;
+		}
+		// SAFETY: matchesKey accepts any string at runtime and never matches a key name it cannot parse.
+		if (matchesKey(data, this.keys.toggleModelNames as MatchesKeyId)) {
+			this.showModelNames = !this.showModelNames;
 			this.requestRender();
 			return;
 		}
@@ -710,6 +734,10 @@ class anycopyOverlay implements Focusable {
 		return this.showEntryTimestamps;
 	}
 
+	shouldShowModelNames(): boolean {
+		return this.showModelNames;
+	}
+
 	showNavigationUnavailable(): void {
 		this.flash("Navigation requires opening /anycopy as a command");
 	}
@@ -740,7 +768,7 @@ class anycopyOverlay implements Focusable {
 				return oa - ob;
 			});
 
-		void copyToClipboard(buildClipboardText(nodes, nodeById))
+		void copyToClipboard(buildClipboardText(nodes, nodeById, this.copyModelNames))
 			.then(() => this.flash(`Copied ${nodes.length} ${pluralizeNode(nodes.length)} to clipboard`))
 			.catch((error: unknown) => {
 				this.flash(`Copy failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1116,6 +1144,7 @@ export default function anycopyExtension(pi: ExtensionAPI) {
 				keybindings,
 				hintMode,
 				navigationAvailable,
+				config.copyModelNames,
 				persistFoldState ? handleExplicitFoldMutation : null,
 				getRenderHeight,
 				() => tui.requestRender(),
@@ -1123,6 +1152,7 @@ export default function anycopyExtension(pi: ExtensionAPI) {
 			);
 			overlay = activeOverlay;
 			selector.onCopy = () => activeOverlay.copySelectedOrFocusedNode();
+			installAssistantModelLabels(selector, () => activeOverlay.shouldShowModelNames());
 
 			const treeList = selector.getTreeList();
 			const treeListInternals = getTreeListInternals(treeList);

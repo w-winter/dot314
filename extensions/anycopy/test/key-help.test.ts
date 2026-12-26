@@ -24,6 +24,7 @@ test("help includes the anycopy and native copy aliases", () => {
 			clear: "shift+x",
 			toggleLabelTimestamps: "shift+t",
 			toggleEntryTimestamps: "shift+ctrl+t",
+			toggleModelNames: "shift+m",
 			scrollDown: "shift+down",
 			scrollUp: "shift+up",
 			pageDown: "shift+pagedown",
@@ -52,6 +53,7 @@ test("shortcut-opened help explains that Enter cannot navigate", () => {
 			clear: "shift+x",
 			toggleLabelTimestamps: "shift+t",
 			toggleEntryTimestamps: "shift+ctrl+t",
+			toggleModelNames: "shift+m",
 			scrollDown: "shift+down",
 			scrollUp: "shift+up",
 			pageDown: "shift+pagedown",
@@ -97,6 +99,7 @@ test("help groups tree, preview, selection, search, and layout actions", () => {
 			clear: "shift+x",
 			toggleLabelTimestamps: "shift+t",
 			toggleEntryTimestamps: "shift+ctrl+t",
+			toggleModelNames: "shift+m",
 			scrollDown: "shift+down",
 			scrollUp: "shift+up",
 			pageDown: "shift+pagedown",
@@ -135,6 +138,7 @@ test("help groups tree, preview, selection, search, and layout actions", () => {
 		"edit label",
 		"toggle label timestamps",
 		"toggle entry timestamps",
+		"toggle model names on assistant rows",
 		"show or close this help",
 	]);
 	assert.equal(rows[13] ? formatHelpRowKeys(rows[13]) : undefined, "Type text");
