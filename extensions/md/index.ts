@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as readline from "readline";
+import { fileURLToPath } from "url";
 
 /**
  * Processes Pi agent JSONL session logs into readable text format
@@ -28,15 +29,48 @@ interface ToolFilter {
   excludeNames: Set<string>;
 }
 
-interface ExportOptions {
+interface MdConfig {
+  /** Label assistant messages with the model selected for each reply, without its provider */
+  showModelNames: boolean;
+}
+
+interface ExportOptions extends MdConfig {
   includeThinking: boolean;
   toolFilter: ToolFilter | null;
 }
 
+interface ConversationMessage {
+  role: "user" | "assistant" | "toolResult";
+  label: string;
+  text: string;
+}
+
 interface ConversationState {
   meta: SessionMeta;
-  conversation: string[];
+  conversation: ConversationMessage[];
   pendingToolCalls: Map<string, ToolCallInfo>;
+}
+
+const MESSAGE_SEPARATOR = "\n\n---\n\n";
+
+/**
+ * Parse the text of config.json; an omitted showModelNames is false
+ */
+export function parseMdConfig(json: string): MdConfig {
+  const value: unknown = JSON.parse(json);
+  if (!(value instanceof Object) || Array.isArray(value)) {
+    throw new Error("md config must be a JSON object");
+  }
+  const showModelNames = "showModelNames" in value ? value.showModelNames : false;
+  if (showModelNames !== true && showModelNames !== false) {
+    throw new Error("md config: showModelNames must be true or false");
+  }
+  return { showModelNames };
+}
+
+function loadMdConfig(): MdConfig {
+  const configPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "config.json");
+  return parseMdConfig(fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : "{}");
 }
 
 /**
@@ -218,7 +252,7 @@ function applyMessageRecord(
   if (role === "user") {
     const text = extractTextFromContent(msgObj.content);
     if (text) {
-      state.conversation.push(`USER: ${text}`);
+      state.conversation.push({ role: "user", label: "user", text });
     }
     return;
   }
@@ -298,7 +332,8 @@ function appendAssistantMessage(
   }
 
   if (fullText) {
-    state.conversation.push(`ASSISTANT: ${fullText}`);
+    const label = options.showModelNames ? String(msgObj.model) : "assistant";
+    state.conversation.push({ role: "assistant", label, text: fullText });
   }
 }
 
@@ -310,17 +345,16 @@ function appendToolResultMessage(
   const toolName = String(msgObj.toolName || msgObj.tool_name || "tool");
   const toolCallId = String(msgObj.toolCallId || msgObj.tool_call_id || "");
 
-  let label = toolName;
+  let calledName = toolName;
+  let command = "";
   let include = shouldIncludeTool(toolName, toolFilter);
 
   if (toolCallId && state.pendingToolCalls.has(toolCallId)) {
     const pending = state.pendingToolCalls.get(toolCallId)!;
     state.pendingToolCalls.delete(toolCallId);
-    label = pending.name || toolName;
+    calledName = pending.name || toolName;
+    command = pending.cmd;
     include = pending.include;
-    if (pending.cmd) {
-      label = `${label}: ${pending.cmd}`;
-    }
   }
 
   if (!include) {
@@ -330,9 +364,11 @@ function appendToolResultMessage(
   const isError = Boolean(msgObj.isError || msgObj.is_error);
   const out = extractTextFromContent(msgObj.content);
   if (out && out !== "(no content)") {
-    state.conversation.push(
-      `SYSTEM [${label} output${isError ? " ERROR" : ""}]:\n${out}`
-    );
+    state.conversation.push({
+      role: "toolResult",
+      label: `${calledName} output${isError ? " (error)" : ""}`,
+      text: command ? `${command}\n\n${out}` : out,
+    });
   }
 }
 
@@ -342,7 +378,7 @@ function appendToolResultMessage(
 async function extractConversation(
   jsonlFile: string,
   options: ExportOptions
-): Promise<{ meta: SessionMeta; conversation: string[] }> {
+): Promise<{ meta: SessionMeta; conversation: ConversationMessage[] }> {
   const state = createConversationState();
 
   for await (const rec of iterJsonl(jsonlFile)) {
@@ -362,7 +398,7 @@ async function extractConversation(
 function extractConversationFromBranch(
   sessionManager: any,
   options: ExportOptions
-): { meta: SessionMeta; conversation: string[]; leafId: string | null } {
+): { meta: SessionMeta; conversation: ConversationMessage[]; leafId: string | null } {
   const state = createConversationState();
   const header =
     typeof sessionManager.getHeader === "function"
@@ -405,7 +441,7 @@ function extractConversationFromBranch(
 function buildMarkdownContent(
   meta: SessionMeta,
   sessionFile: string,
-  conversation: string[],
+  conversation: ConversationMessage[],
   lastTurns: number | null,
   branchInfo?: { leafId: string | null }
 ): { content: string; filename: string } | null {
@@ -443,14 +479,11 @@ function buildMarkdownContent(
   if (lastTurns && lastTurns > 0) {
     lines.push(`turns: last ${lastTurns}`);
   }
-  lines.push("");
 
-  for (const msg of finalConversation) {
-    lines.push(msg.trimEnd());
-    lines.push("");
-  }
+  const messages = finalConversation.map(({ label, text }) => `${label}:\n\n${text.trimEnd()}`);
+  const content = `${[lines.join("\n"), ...messages].join(MESSAGE_SEPARATOR)}\n`;
 
-  return { content: lines.join("\n"), filename };
+  return { content, filename };
 }
 
 /**
@@ -505,16 +538,16 @@ function formatTimestamp(date: Date): string {
  * Slice a flattened conversation array to the last N turns
  *
  * A turn is defined as a unit of [USER message -> ASSISTANT message], including any
- * SYSTEM tool outputs that occur in between, until the next USER message begins.
+ * tool outputs that occur in between, until the next USER message begins.
  */
-function sliceLastNTurns(conversation: string[], turns: number): string[] {
+function sliceLastNTurns(conversation: ConversationMessage[], turns: number): ConversationMessage[] {
   if (!Number.isFinite(turns) || turns <= 0) {
     return conversation;
   }
 
   const userMessageIndices: number[] = [];
   for (let i = 0; i < conversation.length; i++) {
-    if (conversation[i].startsWith("USER:")) {
+    if (conversation[i].role === "user") {
       userMessageIndices.push(i);
     }
   }
@@ -582,7 +615,7 @@ function describeToolFilter(toolFilter: ToolFilter | null): string | null {
 
 const OUTPUT_DIR = path.join(os.homedir(), ".pi", "agent", "pi-sessions-extracted");
 
-export default function (pi: ExtensionAPI) {
+export function registerMdCommand(pi: ExtensionAPI, config: MdConfig): void {
   pi.registerCommand("md", {
     description:
       "Export current session as markdown (current /tree branch) on clipboard or to file. Tool calls and thinking blocks are excluded by default. Use '/md tc' to include tool calls, optionally filtered with exact tool names like '/md tc -bash -read' or '/md tc +ask'. Use '/md t' to include thinking blocks. Use '/md all' for full file. Pass a number (e.g. '/md 2' or '/md tc t 2') to export only the last N turns.",
@@ -619,6 +652,7 @@ export default function (pi: ExtensionAPI) {
 
       const toolFilter = includeToolCalls ? parseToolFilter(tokensLower) : null;
       const options: ExportOptions = {
+        ...config,
         includeThinking,
         toolFilter,
       };
@@ -680,4 +714,8 @@ export default function (pi: ExtensionAPI) {
       }
     },
   });
+}
+
+export default function (pi: ExtensionAPI) {
+  registerMdCommand(pi, loadMdConfig());
 }

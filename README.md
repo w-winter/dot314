@@ -41,7 +41,7 @@ The [full extension reference](extensions/README.md#context-management) also cov
 | [anycopy](extensions/anycopy/) | bundle, [npm](https://www.npmjs.com/package/pi-anycopy) | `/tree` with a live preview and copying of any node, selection, or range |
 | [session-switch](packages/pi-session-switch/) | bundle, [npm](https://www.npmjs.com/package/pi-session-switch) | Session picker with a live preview |
 | [move-session](extensions/move-session/) | bundle, [npm](https://www.npmjs.com/package/pi-move-session) | `/move-session` moves the session, or its whole family of forks, to another working directory and relaunches Pi there |
-| [md](packages/pi-md-export/) | bundle, [npm](https://www.npmjs.com/package/pi-md-export) | `/md` exports the current branch, the whole session, or the last N turns to a Markdown file or the clipboard, optionally with tool calls and thinking |
+| [md](extensions/md/) | bundle, [npm](https://www.npmjs.com/package/pi-md-export) | `/md` exports the current branch, the whole session, or the last N turns to a Markdown file or the clipboard, optionally with tool calls and thinking |
 | [pi-tool-display](https://github.com/w-winter/pi-tool-display) | own repo | Groups tool calls into collapsible summaries, with compact rendering of Code Mode results and file diffs |
 | [pi-queue-steer](extensions/pi-queue-steer/) | bundle | Editable steering and follow-up queues |
 | [editor-enhancements](extensions/editor-enhancements/) | bundle | `@` file picker, shell completions, raw paste, and command remapping, combined in one custom editor |

@@ -21,6 +21,8 @@ settings.json
 extensions/tools/tools.json
 extensions/assistant-provenance/config.json
 extensions/command-center/config.json
+!extensions/md/
+extensions/md/config.json
 extensions/native-mcp-approvals/config.json
 extensions/repoprompt-cli/config.json
 

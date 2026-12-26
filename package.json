@@ -34,7 +34,7 @@
       "./extensions/grounded-compaction/index.ts",
       "./extensions/handover/index.ts",
       "./extensions/protect-paths/index.ts",
-      "./extensions/md.ts",
+      "./extensions/md/index.ts",
       "./extensions/assistant-provenance/index.ts",
       "./extensions/model-aware-compaction/index.ts",
       "./extensions/model-sysprompt-appendix/index.ts",

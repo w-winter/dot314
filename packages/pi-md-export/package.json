@@ -1,6 +1,6 @@
 {
   "name": "pi-md-export",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Export Pi sessions (last N turns, full branch, or full session) to readable Markdown on clipboard or local file, with opt-in tool call and thinking block inclusion",
   "keywords": ["pi-package", "pi", "pi-coding-agent"],
   "license": "MIT",
@@ -14,7 +14,7 @@
   },
   "homepage": "https://github.com/w-winter/dot314#readme",
   "pi": {
-    "extensions": ["extensions/md.ts"]
+    "extensions": ["extensions/md/index.ts"]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
@@ -25,10 +25,13 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
+    "clean": ["extensions/md.ts", "extensions/md"],
     "copy": [
-      { "from": "../../extensions/md.ts", "to": "extensions/md.ts" },
+      { "from": "../../extensions/md/index.ts", "to": "extensions/md/index.ts" },
+      { "from": "../../extensions/md/config.json.example", "to": "extensions/md/config.json.example" },
+      { "from": "../../extensions/md/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }

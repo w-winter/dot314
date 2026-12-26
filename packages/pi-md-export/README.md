@@ -21,7 +21,7 @@ Add to `~/.pi/agent/settings.json` (or replace an existing unfiltered `git:githu
   "packages": [
     {
       "source": "git:github.com/w-winter/dot314",
-      "extensions": ["extensions/md.ts"],
+      "extensions": ["extensions/md/index.ts"],
       "skills": [],
       "themes": [],
       "prompts": []
@@ -52,6 +52,30 @@ Tool filtering:
 - a tool filter applies to both the assistant-side tool call line and the matching tool-result block
 
 Flags combine freely: `/md tc t all 3` exports the last 3 turns of the full session file with tool calls and thinking.
+
+## Output format
+
+After a short header with the session's details, `---` separates the messages. Each message starts with a label on its own line:
+
+```text
+user:
+
+Which files changed?
+
+---
+
+assistant:
+
+Only `README.md`.
+```
+
+With `/md tc`, tool calls appear at the end of the assistant message that made them. Each tool result is a separate message labeled with the tool's name, such as `bash output:`, followed by the command and its output. Failed calls are labeled `bash output (error):`.
+
+## Configuration
+
+To change the default, copy `config.json.example` to `config.json` in the extension's folder, edit it, and run `/reload`. In the git bundle, that folder is `extensions/md/`.
+
+- `showModelNames`: when `true`, labels each assistant message with the model selected for that reply, without the provider. A reply from `anthropic/claude-opus-4-6` is labeled `claude-opus-4-6:`. Defaults to `false`
 
 ## Notes
 
