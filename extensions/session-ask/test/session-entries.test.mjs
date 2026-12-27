@@ -329,6 +329,51 @@ test("compact calls link only to visible results on their branch and keep nested
     }
 });
 
+test("assistant entries include their recorded model ID without the provider, while other entries omit it", async () => {
+    const session = SessionManager.inMemory();
+    const ask = user(session, "Compare options");
+    const first = session.appendMessage({
+        ...fauxAssistantMessage("First proposal"),
+        provider: "antigravity-acp", model: "gemini-4-neon",
+    });
+    const edited = session.appendMessage({
+        ...fauxAssistantMessage("Draft proposal"),
+        provider: "openai-codex", model: "gpt-6.3-astra",
+    });
+    session.appendContextEdit(edited, { content: "Revised proposal" });
+    const call = fauxToolCall("exec", { code: "check()" });
+    const toolOnly = session.appendMessage({
+        ...fauxAssistantMessage(call),
+        provider: "pi-claude", model: "claude-opus-5-5",
+    });
+    const toolResult = session.appendMessage({
+        role: "toolResult", toolName: "exec", toolCallId: call.id, isError: false,
+        content: [{ type: "text", text: "ok" }], timestamp: Date.now(),
+    });
+    const unattributed = session.appendMessage({
+        role: "assistant", content: [{ type: "text", text: "Legacy fixture" }], timestamp: Date.now(),
+    });
+
+    const all = await invoke(session, undefined, { direction: "forward" });
+    assert.equal(all.isError, undefined);
+    assert.ok(Check(read.outputSchema, all.structuredContent));
+    const rows = Object.fromEntries(all.structuredContent.entries.map(row => [row.entryId, row]));
+    assert.equal(rows[ask].model, undefined);
+    assert.equal(rows[toolResult].model, undefined);
+    assert.equal(rows[unattributed].model, undefined);
+    assert.equal(rows[first].role, "assistant");
+    assert.equal(rows[first].model, "gemini-4-neon");
+    assert.equal(rows[edited].model, "gpt-6.3-astra");
+    assert.equal(rows[toolOnly].model, "claude-opus-5-5");
+    assert.match(all.content[0].text, new RegExp(`assistant model=gemini-4-neon entryId=${first}`));
+    assert.match(all.content[0].text, new RegExp(`assistant model=gpt-6\\.3-astra entryId=${edited}`));
+    assert.doesNotMatch(all.content[0].text, /antigravity-acp|openai-codex|pi-claude|model=undefined/);
+
+    const compact = await page(session, { compactTools: true, entryId: toolOnly });
+    assert.equal(compact.entries[0].model, "claude-opus-5-5");
+    assert.equal(compact.entries[0].activity[0].resultEntryId, toolResult);
+});
+
 test("history framing counts toward exact and empty page budgets", async () => {
     const session = SessionManager.inMemory();
     const empty = await invoke(session, undefined, {});

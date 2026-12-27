@@ -14,7 +14,7 @@ export function sessionCodeTool(maxChars: number) {
         name: "codemode",
         description: "Run JavaScript over the selected transcript. Only text(value) and return reach you. " +
             "const {entries, nextCursor} = await tools.session_entries({keywords:'term'}); " +
-            "Each entry has entryId, index, role, timestamp, text, offset, compacted, optional nextOffset, tools, label, leafId, activity. " +
+            "Each entry has entryId, index, role, timestamp, text, offset, compacted, optional model, nextOffset, tools, label, leafId, activity. " +
             "Read one with {entryId, offset?} (start at 0 then nextOffset). Or use entryIds (array) with around (neighbors per side, counted after filters); choose leafId across branches. " +
             'Search with keywords (all words, "phrases", prefix*) or query (literal, case insensitive). Only literal or plain scans take fromEntryId (inclusive) and direction (backward or forward). ' +
             "Batches and scans take roles (array of session_answer roles), tool, limit, cursor:nextCursor. " +

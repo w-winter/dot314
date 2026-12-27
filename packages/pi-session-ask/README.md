@@ -36,7 +36,7 @@ From the dot314 git bundle (filtered install), add to `~/.pi/agent/settings.json
 
 - `session_intent` returns the user's messages or, with `part: "summary"`, the latest compaction summary. Each message points to the nearest earlier assistant text.
 - `session_entries` reads one or more entries by ID, searches the full text, or shows surrounding messages. Use it to check a proposal, a correction, or the result of a tool call.
-- `session_ask` delegates a question to an isolated analyst. Session Ask checks each quoted passage against the cited entry ID, role, and source text.
+- `session_ask` delegates a question to an isolated analyst. Session Ask checks each quoted passage against the cited entry ID, role, and source text, and adds the recorded model ID to assistant citations.
 - `session_lineage` lists paths to ancestor sessions, nearest parent first (up to `maxDepth`, default 50).
 
 Only `session_ask` calls a model.
@@ -68,7 +68,7 @@ Set `atEntryId` to include history through a specific entry. Only context edits 
 
 ### Reading and searching entries
 
-`session_entries` returns a page with `entries`, `sessionId`, and the selected endpoint (`atEntryId`, `null` for an empty session or when `scope` is `"all"` without `leafId`). Each entry includes `entryId`, `index`, `role`, `timestamp`, `compacted`, `text`, and `offset`. Optional fields add `tools` (tool names) and `label` (such as a tool result's call ID and status, a custom message type, or a compaction anchor).
+`session_entries` returns a page with `entries`, `sessionId`, and the selected endpoint (`atEntryId`, `null` for an empty session or when `scope` is `"all"` without `leafId`). Each entry includes `entryId`, `index`, `role`, `timestamp`, `compacted`, `text`, and `offset`. Optional fields add `model` (the model ID recorded on an assistant reply, without its provider), `tools` (tool names), `activity` (with `compactTools`), and `label` (such as a tool result's call ID and status, a custom message type, or a compaction anchor).
 
 - **One entry.** For a citation like `[#123] entryId=ba5eba11`, pass `entryId: "ba5eba11"`. The number in brackets is the transcript position. A single-entry read returns only that entry, in `entries[0]`. Use `entryIds` instead to read several entries or apply filters.
 - **Nearby entries.** A scan starts at the newest entry and moves backward. Set `direction: "forward"` to start at the beginning. With `fromEntryId`, either direction starts at that entry, then applies the filters. Set `limit` to cap the number of entries.

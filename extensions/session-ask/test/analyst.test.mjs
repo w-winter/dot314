@@ -226,6 +226,43 @@ test("analyst scans follow the chosen revision across pages and can cite its sha
     assert.equal(result.details.evidence[0].leafId, "barReply");
 });
 
+test("verified assistant citations include the recorded model and reject quoting the model label", async t => {
+    const history = [
+        {
+            type: "message", id: "gemini01", parentId: opening.entryId,
+            message: { ...fauxAssistantMessage("Use separate pins."), provider: "antigravity-acp", model: "gemini-4-neon" },
+        },
+        {
+            type: "context_edit", id: "gemini02", parentId: "gemini01", targetId: "gemini01",
+            replacement: { content: "Use separate per-session pins." },
+        },
+    ];
+    const result = await analyst(t, messages => {
+        if (messages.length === 1) {
+            return script('return (await tools.session_entries({entryId: "gemini01"})).entries.map(e => ({ role: e.role, model: e.model, text: e.text }))');
+        }
+        if (messages.length === 3) {
+            assert.deepEqual(JSON.parse(messages.at(-1).content[0].text), [
+                { role: "assistant", model: "gemini-4-neon", text: "Use separate per-session pins." },
+            ]);
+            return answer("Gemini proposed separate pins.", [
+                { entryId: "gemini01", role: "assistant", quote: "model=gemini-4-neon" },
+            ]);
+        }
+        assert.equal(messages.at(-1).isError, true);
+        return answer("Gemini proposed separate per-session pins.", [
+            { entryId: "gemini01", role: "assistant", quote: "Use separate per-session pins." },
+            opening,
+        ]);
+    }, { history });
+    assert.equal(result.isError, false, result.content[0].text);
+    assert.equal(result.details.evidence[0].model, "gemini-4-neon");
+    assert.equal(result.details.evidence[1].model, undefined);
+    assert.match(result.content[0].text, /entryId=gemini01 assistant model=gemini-4-neon: "Use separate per-session pins\."/);
+    assert.match(result.content[0].text, /entryId=ba5eba11 user: "Wait for foo\."/);
+    assert.doesNotMatch(result.content[0].text, /antigravity-acp/);
+});
+
 test("the analyst can follow compact activity but cannot cite it as source text", async t => {
     const call = fauxToolCall("exec", { code: "run()" });
     const history = [

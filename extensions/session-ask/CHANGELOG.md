@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- `session_entries` includes the recorded `model` ID (without provider) on assistant entries in both structured pages and readable headers
+- `session_ask` includes the verified `model` ID on assistant citations in both formatted answers and `details.evidence`
+
 ### Fixed
 - When `session_entries` cannot read requested entry IDs, the error lists every missing ID grouped by cause: on another branch (with that branch's last entry), outside the selected scope, or absent from the session
 

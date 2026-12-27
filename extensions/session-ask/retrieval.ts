@@ -58,7 +58,7 @@ type Query = Static<typeof querySchema>;
 
 const nullableId = Type.Union([Type.String(), Type.Null()]);
 const rowSchema = Type.Object({
-    entryId: id, index: positive, role: Type.Enum(roles, { type: "string" }), timestamp: Type.String(),
+    entryId: id, index: positive, role: Type.Enum(roles, { type: "string" }), model: Type.Optional(id), timestamp: Type.String(),
     compacted: Type.Boolean(), leafId: Type.Optional(id), tools: Type.Optional(Type.Array(id)), label: Type.Optional(Type.String()),
     activity: Type.Optional(Type.Array(activitySchema)),
     text: Type.String(), offset: Type.Integer({ minimum: 0 }), nextOffset: Type.Optional(positive),
@@ -351,7 +351,8 @@ function excerpt({ entry, text, hit, activity }: Match, all: boolean, offset: nu
     }
     const end = moveBeforeSplitSurrogate(text, offset, Math.min(text.length, offset + length));
     return {
-        entryId: entry.id, index: entry.index, role: entry.role, timestamp: entry.timestamp, compacted: entry.compacted,
+        entryId: entry.id, index: entry.index, role: entry.role, ...(entry.model && { model: entry.model }),
+        timestamp: entry.timestamp, compacted: entry.compacted,
         ...(all && { leafId: entry.leafId }), ...(entry.tools.length && { tools: entry.tools }),
         ...(entry.label && { label: entry.label }), ...(activity && { activity }),
         offset, text: text.slice(offset, end), ...(end < text.length && { nextOffset: end }),
@@ -436,7 +437,8 @@ function formatActivity(call: Activity) {
 
 function formatRow(row: Row) {
     return "\n\n" + [
-        "[#" + row.index + "]", row.timestamp, row.role, "entryId=" + row.entryId, row.leafId && "leafId=" + row.leafId,
+        "[#" + row.index + "]", row.timestamp, row.role, row.model && "model=" + row.model, "entryId=" + row.entryId,
+        row.leafId && "leafId=" + row.leafId,
         row.compacted && "compacted", row.label, "offset=" + row.offset, row.nextOffset && "nextOffset=" + row.nextOffset,
         row.activity?.map(formatActivity).join(" "),
     ].filter(Boolean).join(" ") + "\n" + row.text;

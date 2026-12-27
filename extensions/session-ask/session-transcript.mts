@@ -32,6 +32,8 @@ export type RenderedEntry = {
     leafId: string;
     compacted: boolean;
     role: Role;
+    /** Model ID recorded on an assistant reply, without its provider. */
+    model?: string;
     tools: string[];
     label?: string;
     /** Visible assistant text blocks only (omitting tool calls), set when the message also made tool calls. */
@@ -84,7 +86,7 @@ function toolText(call: ToolCall, quotes: string[]): string {
     return ["[" + call.name + " " + call.id + "]", ...args].join("\n");
 }
 
-type Body = Pick<RenderedEntry, "role" | "text" | "tools" | "quotes" | "label" | "prose">;
+type Body = Pick<RenderedEntry, "role" | "model" | "text" | "tools" | "quotes" | "label" | "prose">;
 
 export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefined, includeToolCalls = true): Body | undefined {
     if (edit?.replacement === null) return;
@@ -116,6 +118,7 @@ export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefi
     }
     if (message.role !== "user" && message.role !== "assistant" && message.role !== "toolResult" && message.role !== "custom") return;
 
+    const model = message.role === "assistant" && message.model ? { model: message.model } : undefined;
     const content = edit ? edit.replacement.content : message.content;
     if (message.role === "assistant" && Array.isArray(content)) {
         const tools: string[] = [];
@@ -132,7 +135,7 @@ export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefi
                 parts.push(toolText(block, quotes));
             }
         }
-        if (parts.length) return { role: message.role, text: parts.join("\n"), tools, quotes, ...(tools.length && { prose: prose.join("\n") }) };
+        if (parts.length) return { role: message.role, ...model, text: parts.join("\n"), tools, quotes, ...(tools.length && { prose: prose.join("\n") }) };
         return;
     }
     const quotes = Array.isArray(content) ? content.flatMap(block => block.type === "text" ? [block.text] : []) : [content];
@@ -142,7 +145,7 @@ export function renderBody(source: SessionEntry, edit: ContextEditEntry | undefi
         return { role: message.role, text, label, tools: [message.toolName], quotes };
     }
     if (!text) return;
-    return { role: message.role, text, tools: [], quotes, label: message.role === "custom" ? message.customType : undefined };
+    return { role: message.role, ...model, text, tools: [], quotes, label: message.role === "custom" ? message.customType : undefined };
 }
 
 function selectedLeaves(current: string | null, entries: SessionEntry[], { scope = "branch", leafId, atEntryId }: TranscriptSelection) {
@@ -212,6 +215,7 @@ export function renderTranscript(manager: Manager, selection: TranscriptSelectio
             if (index === undefined) throw new Error("Missing session entry: " + source.id);
             const header = [
                 "[#" + index + "]", source.timestamp, source.type, "entryId=" + source.id, "role=" + body.role,
+                body.model && "model=" + body.model,
                 selection.scope === "all" ? "leafId=" + leafId : "", compacted ? "compacted" : "", body.label,
             ].filter(Boolean).join(" ");
             rendered.push({
