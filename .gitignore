@@ -16,6 +16,11 @@ oauth.json
 oauth.json.*
 extensions/poly-notify/notify.json
 
+# Local task store (extensions/task-store)
+tasks.sqlite
+tasks.sqlite-shm
+tasks.sqlite-wal
+
 # Local settings (contain paths, preferences)
 settings.json
 extensions/tools/tools.json

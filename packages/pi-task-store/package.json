@@ -1,0 +1,50 @@
+{
+  "name": "pi-task-store",
+  "version": "0.1.0",
+  "description": "A lightweight, local SQLite task store for Pi that tracks active and deferred work across sessions, with links to messages, files, and external references",
+  "keywords": ["pi-package", "pi", "pi-coding-agent", "tasks", "sqlite"],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/w-winter/dot314.git",
+    "directory": "packages/pi-task-store"
+  },
+  "bugs": {
+    "url": "https://github.com/w-winter/dot314/issues"
+  },
+  "homepage": "https://github.com/w-winter/dot314#readme",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "pi": {
+    "extensions": ["extensions/task-store/index.ts"]
+  },
+  "dependencies": {
+    "marked": "^18.0.2"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.0.0",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/pi-package-prepack.mjs"
+  },
+  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "dot314Prepack": {
+    "copy": [
+      { "from": "../../extensions/task-store/index.ts", "to": "extensions/task-store/index.ts" },
+      { "from": "../../extensions/task-store/tasks-tool.ts", "to": "extensions/task-store/tasks-tool.ts" },
+      { "from": "../../extensions/task-store/picker.ts", "to": "extensions/task-store/picker.ts" },
+      { "from": "../../extensions/task-store/records.ts", "to": "extensions/task-store/records.ts" },
+      { "from": "../../extensions/task-store/sources.ts", "to": "extensions/task-store/sources.ts" },
+      { "from": "../../extensions/task-store/store.ts", "to": "extensions/task-store/store.ts" },
+      { "from": "../../extensions/task-store/web.ts", "to": "extensions/task-store/web.ts" },
+      { "from": "../../extensions/task-store/web/index.html", "to": "extensions/task-store/web/index.html" },
+      { "from": "../../extensions/task-store/web/app.js", "to": "extensions/task-store/web/app.js" },
+      { "from": "../../extensions/task-store/web/markdown.js", "to": "extensions/task-store/web/markdown.js" },
+      { "from": "../../extensions/task-store/web/style.css", "to": "extensions/task-store/web/style.css" },
+      { "from": "../../LICENSE", "to": "LICENSE" }
+    ]
+  }
+}

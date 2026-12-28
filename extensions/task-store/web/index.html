@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tasks</title>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/app.js"></script>
+</head>
+<body>
+    <nav aria-label="Tasks">
+        <label for="search">Search <kbd>/</kbd></label>
+        <input id="search" type="search" autocomplete="off" aria-describedby="search-help">
+        <p id="search-help">Filters: <code>status:closed</code> <code>tag:x</code> <code>project:dir</code> <code>session:id</code></p>
+        <div class="views" role="group" aria-label="Status filter">
+            <button type="button" data-view="default" aria-pressed="true">Open + recent</button>
+            <button type="button" data-view="open" aria-pressed="false">Open</button>
+            <button type="button" data-view="closed" aria-pressed="false">Closed</button>
+            <button type="button" data-view="all" aria-pressed="false">All</button>
+        </div>
+        <p id="list-status" role="status"></p>
+        <div id="lists">
+            <ul id="list" class="task-list"></ul>
+            <section id="closed-section" aria-labelledby="closed-heading" hidden>
+                <h2 id="closed-heading">Closed (recent)</h2>
+                <ul id="closed-list" class="task-list"></ul>
+            </section>
+        </div>
+        <div class="actions">
+            <button id="new" type="button">New task</button>
+            <button id="export" type="button">Export all</button>
+        </div>
+    </nav>
+    <main>
+        <p id="message" role="alert"></p>
+        <p id="empty">Choose a task or create one.</p>
+        <ul id="problems" aria-label="Source problems"></ul>
+        <section id="conflict" aria-labelledby="conflict-heading" hidden>
+            <h2 id="conflict-heading"><span id="conflict-message" role="alert"></span></h2>
+            <p>Your draft is still below. Compare it with the saved version, then choose how to continue.</p>
+            <h3 id="conflict-title"></h3>
+            <dl id="conflict-fields"></dl>
+            <pre id="conflict-body"></pre>
+            <div class="actions">
+                <button id="keep-draft" type="button">Continue with my draft</button>
+                <button id="discard-draft" type="button">Discard my draft</button>
+            </div>
+        </section>
+        <article id="reader" aria-labelledby="read-heading" hidden>
+            <header>
+                <h1 id="read-heading"><span id="read-id"></span> <span id="read-title"></span></h1>
+                <button id="edit" type="button">Edit</button>
+            </header>
+            <p id="read-meta"></p>
+            <div id="read-body" class="markdown"></div>
+            <section aria-labelledby="read-sources-heading">
+                <h2 id="read-sources-heading">Sources</h2>
+                <ul id="read-sources"></ul>
+            </section>
+        </article>
+        <form id="editor" hidden>
+            <header>
+                <h1 id="item-id"></h1>
+                <span id="save-state" role="status"></span>
+                <button id="cancel" type="button">Cancel</button>
+                <button id="save" type="submit">Save</button>
+            </header>
+            <label>Title <input id="title" required autocomplete="off"></label>
+            <div class="row">
+                <label id="status-field">Status
+                    <select id="status">
+                        <option value="open">Open</option>
+                        <option value="done">Done</option>
+                        <option value="dropped">Dropped</option>
+                    </select>
+                </label>
+                <label>Tags, separated by commas <input id="tags" autocomplete="off"></label>
+            </div>
+            <div class="columns">
+                <label>Body (Markdown) <textarea id="body" rows="18" spellcheck="true"></textarea></label>
+                <section aria-labelledby="preview-heading">
+                    <h2 id="preview-heading">Preview</h2>
+                    <div id="preview" class="markdown"></div>
+                </section>
+            </div>
+            <fieldset>
+                <legend>Sources</legend>
+                <div id="refs"></div>
+                <div class="actions">
+                    <button type="button" data-add-ref="external">Add ticket or link</button>
+                    <button type="button" data-add-ref="file">Add file</button>
+                    <button type="button" data-add-ref="session">Add session message</button>
+                </div>
+            </fieldset>
+        </form>
+        <section id="pinning" aria-label="Pins and origin" hidden>
+            <span id="pin-state"></span>
+            <button id="pin" type="button" title="Keeps this open task's title in this Pi session's system prompt across compactions, without affecting unsaved edits">Pin to this Pi session</button>
+            <button id="unpin" type="button">Unpin from this Pi session</button>
+            <details>
+                <summary>Origin and pins</summary>
+                <ul id="pins"></ul>
+                <dl id="facts"></dl>
+            </details>
+        </section>
+    </main>
+    <dialog id="confirm" aria-labelledby="confirm-text">
+        <form method="dialog">
+            <p id="confirm-text"></p>
+            <div class="actions">
+                <button value="yes" id="confirm-yes"></button>
+                <button value="no" autofocus>Cancel</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>
