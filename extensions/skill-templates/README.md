@@ -69,6 +69,10 @@ Only the rendered body is inserted. Inclusion does not add a nested `<skill>` el
 
 The final prompt has one outer `<skill>` envelope and one `References are relative to ...` line for the root `SKILL.template.md` directory. Nested template lookup still resolves from the file currently rendering, but relative asset, script, and file references emitted by included bodies are not rewritten. Write those references for the root invocation directory, or add explicit prose around the inclusion that identifies the included section's reference base.
 
+## Example
+
+[`skills/build-flow/SKILL.template.md`](../../skills/build-flow/SKILL.template.md) is a full working template. It reads `--planner` and `--executor` options with defaults alongside `--skip-critic` and `--skip-maintainability` flags, validates `all_args` so `--` separates options from the task text, branches between a configuration error and the rendered workflow with `{% if %}`, and pulls in sibling skills with `{% skill %}`, omitting `orchestrate` when `--executor=direct`.
+
 ## Errors and scope
 
 A template with malformed frontmatter is skipped with a warning. Duplicate or reserved option keys, missing include targets, inclusion cycles, and rendering failures stop the invocation and surface an error. Template rendering applies to explicit user invocation; Pi's model-invoked skill-reading flow uses `SKILL.md`.

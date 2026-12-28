@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# rex-pane-who — Rex panes with the session, tab and pane names the user sees.
+# Usage: rex-pane-who [--all]   (--all also lists panes that run no agent)
+# Output: TSV  self  session  tab  pane  agent  state  block  cwd  title   ("*" in col 1 = this pane)
+set -euo pipefail
+
+all=0; [ "${1:-}" = "--all" ] && all=1
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+rex do "$here/rex-pane-who.lua" self="${REX_BLOCK:-}" | jq -r --argjson all "$all" '
+  .[]
+  | select($all == 1 or .agent != "")
+  | [ (if .self then "*" else "" end), .session, .tab, .pane,
+      (if .agent == "" then "-" else .agent end), (if .state == "" then "-" else .state end),
+      .block, .cwd, .title ]
+  | map(gsub("[\t\n]"; " "))
+  | @tsv'

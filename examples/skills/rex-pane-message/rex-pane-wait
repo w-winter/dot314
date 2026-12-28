@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# rex-pane-wait — wait until the agent in a Rex pane reports that its turn has settled.
+# Usage: rex-pane-wait BLOCK TIMEOUT_SECONDS
+# Reads the Program Status records the pane's programs report (Pi, Claude Code and agy do) and
+# prints the final state. A pane whose agent is
+# still starting reports nothing yet, so the wait continues until a status arrives or time runs out.
+# Exit status: 0 settled (idle, done, or error); 1 blocked on a dialog the user must answer, or
+# still working at the timeout; 2 no status reported by the timeout, so read the screen instead.
+set -euo pipefail
+
+block=${1:?usage: rex-pane-wait BLOCK TIMEOUT_SECONDS}
+timeout=${2:?usage: rex-pane-wait BLOCK TIMEOUT_SECONDS}
+deadline=$(( $(date +%s) + timeout ))
+
+while :; do
+  states=$(rex block call -b "$block" program_status | jq -r '[.records[].state] | join(",")')
+  case ",$states," in
+    *,blocked,*) echo "blocked"; exit 1 ;;
+    ,,|*,working,*) ;;
+    *) echo "$states"; exit 0 ;;
+  esac
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    [ -z "$states" ] && { echo "no-status"; exit 2; }
+    echo "working"; exit 1
+  fi
+  sleep 1
+done

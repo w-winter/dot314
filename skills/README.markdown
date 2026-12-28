@@ -1,14 +1,58 @@
 # Skills
 
+See [Skills and scripts](../README.md#skills-and-scripts) for how to enable these skills in Pi.
+
+- ● [`build-flow/`](build-flow/)
+  - Combines `delegate`, `plan`, `orchestrate`, and `review` into one workflow that plans a change, asks for approval of the plan and execution route, implements and validates the changes, and coordinates independent reviews and fix verification. Invoke with `/skill:build-flow [options] -- <task>`. See [`SKILL.template.md`](build-flow/SKILL.template.md) for the workflow options.
+
+- ● [`delegate/`](delegate/)
+  - Establishes writable versus read-only workspace roots, sharpens the task against repository evidence, records user intent and approvals with message IDs, and briefs tool-capable subagents such as an [`explorer`](../examples/agents/explorer.md). Also provides the shared delegation protocol used by `plan`, `orchestrate`, `review`, and `build-flow`. Invoke with `/skill:delegate`.
+
 - ● [`gemini-orca/`](gemini-orca/)
   - Consult Gemini on plans, reviews, investigations, or rephrasing, or delegate coding in an interactive Antigravity CLI (`agy`) tab in Orca. Files under `prompt-exports/` hold long prompts and results. The skill covers waiting for completion and resuming conversations by ID. Invoke with `/skill:gemini-orca`.
   - **Requires:** Orca, an authenticated Antigravity CLI (`agy`), `jq`, and `AGY_CLI_AUTO_COMPACT_OVERRIDE` set to the desired compaction threshold in Gemini tokens.
 - ● [`gemini-rex/`](gemini-rex/)
   - The same workflow as `gemini-orca`, in an `agy` tab of the current Rex session. Rex reports when each Gemini turn ends, so the skill waits on that instead of reading the screen. Invoke with `/skill:gemini-rex`.
-  - **Requires:** Rex, the `rex-pane-message` skill's helpers in `~/.agents/skills/rex-pane-message/`, an authenticated Antigravity CLI (`agy`), `jq`, and `AGY_CLI_AUTO_COMPACT_OVERRIDE` set to the desired compaction threshold in Gemini tokens.
+  - **Requires:** [Rex](https://www.superlogical.com/rex), the [`rex-pane-message`](../examples/skills/rex-pane-message/) skill's helpers in `~/.agents/skills/rex-pane-message/`, an authenticated Antigravity CLI (`agy`), `jq`, and `AGY_CLI_AUTO_COMPACT_OVERRIDE` set to the desired compaction threshold in Gemini tokens.
+
+- ● [`orchestrate/`](orchestrate/)
+  - Divides an approved plan by file ownership and dependencies, assigns cohesive work items to [`implementer`](../examples/agents/implementer.md) subagents, verifies each completion report against the actual changes, and checks the integrated diff. Invoke with `/skill:orchestrate`.
+
+- ● [`plan/`](plan/)
+  - Investigates a change with optional [`explorer`](../examples/agents/explorer.md) subagents, resolves open product or scope choices with you, drafts an implementation plan following the active [`planner`](../examples/agents/planner.md) definition, and sends it to an independent [`plan-critic`](../examples/agents/plan-critic.md) before finalizing. Invoke with `/skill:plan`.
 
 - ● [`prose-review/`](prose-review/)
   - Post-hoc review of docs, comments, and prompts (user-facing or agent-facing) for the curse-of-knowledge failure mode: models write as if the reader shares their context window, leaking local jargon, plan/changelog language, and orphaned deixis, while omitting definitions and grounding a cold reader needs. Names the intended reader per file, then fixes leakage and omission directly.
 
+- ● [`review/`](review/)
+  - Reviews an exact Git comparison with an independent [`patch-reviewer`](../examples/agents/patch-reviewer.md). Standalone `/skill:review` is report-only by default and adds a parallel [`maintainability-reviewer`](../examples/agents/maintainability-reviewer.md) on request. `build-flow` runs both reviewers in parallel unless you pass `--skip-maintainability`. When you authorize corrections, the coordinator verifies maintainability edits itself and resumes `patch-reviewer` to check correctness fixes and behavior-affecting changes.
+
+- ● [`rex-pane-message/`](../examples/skills/rex-pane-message/)
+  - Send a message to an agent in another Rex pane, for example from Pi to Claude Code. The helpers list panes by name, wait for its turn to finish, and send the message as a single paste.
+  - **Requires:** [Rex](https://www.superlogical.com/rex) and `jq`. Copy the whole directory to `~/.agents/skills/rex-pane-message/` so Pi and other agents can share the same skill and helpers.
+
 - ● [`session-retrieval/`](session-retrieval/)
   - Search and inspect past local agent sessions (Pi, Claude Code, Codex, Antigravity) through [`scripts/session-index/`](../scripts/session-index/) (SQLite WAL + FTS5 BM25 search and branch-aware context lookup) and [`scripts/session-view/`](../scripts/session-view/) (raw tool-call and tool-result recovery).
+
+## Planning, implementation, and review
+
+`delegate`, `plan`, `orchestrate`, `review`, and `build-flow` work together with [Pi Interactive Subagents](https://github.com/w-winter/pi-interactive-subagents), [Session Ask](../extensions/session-ask/), [Skill Templates](../extensions/skill-templates/), and [Interview](https://www.npmjs.com/package/pi-interview).
+
+For the full workflow, copy the [six example agent definitions](../examples/agents/) into your project's `.pi/agents/` or your global `~/.pi/agent/agents/`. If you already have roles with those names, check that they use `session-mode: lineage-only` and have access to repository tools.
+
+Run `delegate`, `plan`, `orchestrate`, or `review` on its own, or use `build-flow` to combine them with Skill Templates. Put `--` between any options and the task text, even when you pass no options.
+
+```text
+/skill:build-flow -- Make billing webhooks idempotent
+/skill:build-flow --planner delegate --executor orchestrate -- Make billing webhooks idempotent
+```
+
+By default, your main session drafts the plan while following the active `planner` prompt. The second example delegates both planning and implementation. Both pause with Interview so you can confirm the plan and execution route before editing code.
+
+To use a different model or thinking level when your main session drafts the plan, configure a `planning` preset in [pi-prompt-template-model](https://github.com/w-winter/pi-prompt-template-model#phase-presets). `plan` restores your settings before returning the plan. `build-flow` keeps the preset through approval, then restores your settings before implementation.
+
+The five skills share `delegate`'s rules for scoping and briefing work. Pi Interactive Subagents launches the example roles in `lineage-only` sessions. Each child starts with a blank context window and inspects the repository directly. Starting without the parent transcript reduces the risk that the coordinator's earlier conclusions will bias critics and reviewers. When a blocking ambiguity stops a child mid-turn, the child can send a question to the coordinator through `caller_ping`.
+
+Pi Interactive Subagents delivers each child's final reply to the coordinator. The coordinator saves the implementation plan in the project and can retrieve earlier replies through Session Ask.
+
+Each `lineage-only` session records a link back to the parent session at delegation. The coordinator quotes your instructions alongside their message IDs so children can verify unclear requirements or scope boundaries through Session Ask. If you replied "only the second option," a reviewer can find your session with `session_lineage`, locate your reply with `session_intent`, and read both options with `session_entries`, even across compactions or branch switches. For follow-up questions or fix verification, the coordinator resumes the same child session with `subagent_resume` and passes an updated cutoff in your session so the child can read corrections you made after delegation.
