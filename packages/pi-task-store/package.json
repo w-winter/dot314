@@ -30,7 +30,7 @@
   "scripts": {
     "prepack": "node ../../scripts/pi-package-prepack.mjs"
   },
-  "files": ["extensions/**", "README.md", "LICENSE", "package.json"],
+  "files": ["extensions/**", "README.md", "CHANGELOG.md", "LICENSE", "package.json"],
   "dot314Prepack": {
     "copy": [
       { "from": "../../extensions/task-store/index.ts", "to": "extensions/task-store/index.ts" },
@@ -44,6 +44,7 @@
       { "from": "../../extensions/task-store/web/app.js", "to": "extensions/task-store/web/app.js" },
       { "from": "../../extensions/task-store/web/markdown.js", "to": "extensions/task-store/web/markdown.js" },
       { "from": "../../extensions/task-store/web/style.css", "to": "extensions/task-store/web/style.css" },
+      { "from": "../../extensions/task-store/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }
     ]
   }
