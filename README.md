@@ -25,7 +25,7 @@ The [full extension reference](extensions/README.md#context-management) also cov
 | [pi-antigravity-acp-provider](https://github.com/w-winter/pi-antigravity-acp-provider) | own repo | Runs Gemini and Claude through `agy acp`, retains native conversation history across Pi forks and branches, and lets Pi control compaction. Apple silicon Macs only |
 | [model-sysprompt-appendix](packages/pi-model-sysprompt-appendix/) | bundle, [npm](https://www.npmjs.com/package/pi-model-sysprompt-appendix) | Adds per-model text to the system prompt |
 | [pi-model-sort](https://github.com/w-winter/pi-model-sort) | own repo | Sorts the model picker by recent use and restores each model's last thinking level. With the optional Pi Codex extensions, this fork also remembers Persistent mode for `openai-codex/gpt-6.3-astra` |
-| [pi-prompt-template-model](https://github.com/w-winter/pi-prompt-template-model) | own repo | Prompt templates that switch the model, thinking level, and skills for one command, then restore your session. This fork adds optional Persistent mode for `openai-codex/gpt-6.3-astra` and skips prompt files that use none of its frontmatter fields |
+| [pi-prompt-template-model](https://github.com/w-winter/pi-prompt-template-model) | own repo | Prompt templates set the model, thinking level, and skills for one command. This fork adds [phase presets](https://github.com/w-winter/pi-prompt-template-model#phase-presets) so agents can keep a model and thinking level across turns, then restore your settings. It also supports Persistent mode for `openai-codex/gpt-6.3-astra` and skips plain Pi prompts |
 
 ## Multi-agent
 
