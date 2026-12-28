@@ -30,7 +30,7 @@ pi -e ./index.ts
 
 ## Changes from upstream
 
-The upstream source is [tmustier/pi-queue-steer](https://github.com/tmustier/pi-queue-steer). This version adds `/followup <message>`, `/steer <message>` while editing a follow-up, and symmetric `Option+Enter` conversion between steering and follow-up rows. It also emits a content-free accepted-steering event that `pi-repoprompt-mcp` uses to interrupt attended RepoPrompt waits when Pi accepts new steering.
+The upstream source is [tmustier/pi-queue-steer](https://github.com/tmustier/pi-queue-steer). This version adds `/followup <message>`, `/steer <message>` while editing a follow-up, symmetric `Option+Enter` conversion between steering and follow-up rows, and `/model <model> <message>` rows that switch models before delivery. It also emits a content-free accepted-steering event that `pi-repoprompt-mcp` uses to interrupt attended RepoPrompt waits when Pi accepts new steering.
 
 ## Controls
 
@@ -41,6 +41,9 @@ The extension follows your configured Pi action bindings. These are the default 
 | Agent working | `Enter` | Add visible steering for Pi’s next safe turn boundary |
 | Agent working | `Option+Enter` | Add a visible follow-up for after the run |
 | Any time | `/followup <message>` | Add a visible follow-up without a modifier-key chord |
+| Agent working | `/model <model> <message>` then `Enter` | Add steering that switches to `<model>` when delivered |
+| Agent working | `/model <model> <message>` then `Option+Enter` | Add a follow-up that switches to `<model>` when delivered |
+| Agent idle | `/model <model> <message>` then `Enter` | Switch to `<model>` and send `<message>` |
 | Queue visible | `Option+Up` | Select the most recently queued row |
 | Editing a row | `Option+Up` | Keep the current draft and move to the previous visual row |
 | Editing a row | `Option+Down` | Keep the current draft and move to the next visual row |
@@ -69,6 +72,18 @@ The extension keeps Pi’s 2 delivery classes:
 - screenshots staged by `screenshots-picker` attach to queued steering and follow-ups, including `/followup <message>`
 
 The extension hands messages back to Pi's native queues only when their delivery boundary arrives. They remain visible and editable before that point. Skill commands (`/skill:name`) and prompt templates (`/name`) expand when the row is delivered. You can edit the command and its arguments while it is queued. Pi records delivered rows as normal user messages.
+
+Run extension commands directly in the editor. If a queued message starts with an extension command, even after a `/model <model>` prefix, the queue shows an error and keeps the row for you to edit or delete.
+
+## Switching models
+
+Start a message with `/model <model>` to switch models just before Pi receives it. `<model>` is a `provider/id` pair, such as `openai-codex/gpt-6.3-astra`, or a bare id, such as `gpt-6.3-astra`, when exactly one available model has that id. Available models are those whose provider has credentials. `/followup /model <model> <message>` queues a model-switching follow-up without the `Option+Enter` chord.
+
+You can edit or remove the `/model` prefix while the row waits. At delivery, Pi switches models, receives only `<message>` and stays on the new model. For steering, the new model takes over on the next turn of the current run. If you start a switch while Pi is idle, messages you submit during the switch wait behind the first message.
+
+In `all` mode, consecutive rows for the same model go together. A row that changes the model starts a separate turn. For example, if you queue a message for Astra, a plain message and a message for Sonnet in the same lane, Astra answers the first two together. Sonnet answers the third.
+
+When the word after `/model` does not name an available model, `Enter` leaves the line to Pi's built-in `/model` command. A queued `/model` row whose model is unavailable at delivery stays queued and shows an error notification.
 
 ## Accepted steering event
 
@@ -123,9 +138,9 @@ npm run ci
 pi -e ./index.ts
 ```
 
-The automated suite covers both lanes, queue modes, delivery boundaries, skill and prompt-template expansion, stable edits, rollback, abort recovery, image preservation, failed handoffs, editor-frame extraction and editor composition. Check TUI changes in a real interactive Pi session as well.
+The automated suite covers both lanes, queue modes, delivery boundaries, skill and prompt-template expansion, model switching, stable edits, rollback, abort recovery, image preservation, failed handoffs, editor-frame extraction and editor composition. Check TUI changes in a real interactive Pi session as well.
 
-Tested with Pi 1.7.0.
+Tested with Pi 1.7.0 and 1.12.0.
 
 ## Security
 

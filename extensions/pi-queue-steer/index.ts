@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import { modelsAreEqual, type Api, type ImageContent, type Model, type TextContent } from "@earendil-works/pi-ai";
 import {
 	CustomEditor,
 	keyText,
@@ -39,6 +40,8 @@ const WIDGET_ID = "queue-steer.timeline";
 const EDITOR_FEATURES = Symbol.for("@tmustier/pi-editor-features");
 const QUEUE_STEER_FEATURE = "queue-steer";
 const NEXT_ROW_KEY = "alt+down";
+const MODEL_COMMAND_START = /^\/model(?:\s|$)/u;
+const MODEL_COMMAND = /^\/model\s+(\S+)\s+(\S[\s\S]*)$/u;
 
 type QueueMode = "all" | "one-at-a-time";
 type FinishEditAction = "cancel" | "save" | "toggleLane";
@@ -90,6 +93,30 @@ function parseEditedLaneCommand(text: string, lane: QueueLane): EditedLaneComman
 interface QueueModes {
 	steer: QueueMode;
 	followUp: QueueMode;
+}
+
+interface ModelCommand {
+	readonly reference: string;
+	readonly message: string;
+}
+
+interface Delivery {
+	readonly content: string | (TextContent | ImageContent)[];
+	readonly model: Model<Api> | undefined;
+}
+
+/** Splits `/model <model> <message>`; undefined when the text has any other shape. */
+function parseModelCommand(text: string): ModelCommand | undefined {
+	const match = MODEL_COMMAND.exec(text.trim());
+	return match ? { reference: match[1], message: match[2] } : undefined;
+}
+
+/** Matches an exact `provider/id`, then a bare id that names exactly one model. */
+function findModel(reference: string, models: readonly Model<Api>[]): Model<Api> | undefined {
+	const qualified = models.find((model) => `${model.provider}/${model.id}` === reference);
+	if (qualified) return qualified;
+	const named = models.filter((model) => model.id === reference);
+	return named.length === 1 ? named[0] : undefined;
 }
 
 class QueueTimelineWidget implements Component {
@@ -231,6 +258,26 @@ function userContent(item: QueuedMessage<ImageContent>): string | (TextContent |
 	return [{ type: "text", text: item.text }, ...item.images];
 }
 
+function resolveDelivery(
+	item: QueuedMessage<ImageContent>,
+	models: readonly Model<Api>[],
+	pi: ExtensionAPI,
+): Delivery | { error: string } {
+	const command = parseModelCommand(item.text);
+	if (!command && MODEL_COMMAND_START.test(item.text.trim())) return { error: "Usage: /model <model> <message>" };
+	const model = command && findModel(command.reference, models);
+	if (command && !model) return { error: `Unknown or unavailable model: ${command.reference}` };
+	const text = command?.message ?? item.text;
+	if (text.startsWith("/")) {
+		// Pi runs extension commands before input hooks, so they never enter its message queue.
+		const [name] = text.slice(1).split(" ", 1);
+		if (pi.getCommands().some((entry) => entry.source === "extension" && entry.name === name)) {
+			return { error: `Run /${name} directly. Extension commands cannot be queued.` };
+		}
+	}
+	return { content: userContent({ ...item, text }), model };
+}
+
 export default function queueSteerExtension(pi: ExtensionAPI) {
 	const queue = new DeliveryQueue<ImageContent>();
 	let producerEpochId = randomUUID();
@@ -241,6 +288,7 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 	let editorInstallTimer: ReturnType<typeof setTimeout> | undefined;
 	let renderingInline = false;
 	let paused = false;
+	let idleDispatch: QueuedMessage<ImageContent> | undefined;
 	let settingsManager: SettingsManager | undefined;
 
 	const queueModes = (): QueueModes => ({
@@ -258,6 +306,32 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 		};
 		pi.events.emit(QUEUE_STEER_ATTACHMENTS_EVENT, request);
 		return collected;
+	};
+
+	const acceptRow = (
+		ctx: ExtensionContext,
+		lane: QueueLane,
+		text: string,
+		images: readonly ImageContent[] | undefined,
+	): void => {
+		queue.enqueue(lane, text, collectInputImages(images));
+		if (lane === "steer") {
+			acceptedSteerSequence += 1;
+			const acceptedEvent: QueueSteerAcceptedEventV1 = {
+				version: 1,
+				producer: "pi-queue-steer",
+				producerEpochId,
+				sessionId: ctx.sessionManager.getSessionId(),
+				sequence: acceptedSteerSequence,
+			};
+			pi.events.emit(QUEUE_STEER_ACCEPTED_EVENT, acceptedEvent);
+		}
+		paused = false;
+		renderQueue(ctx);
+	};
+
+	const switchModel = async (model: Model<Api>): Promise<void> => {
+		if (!(await pi.setModel(model))) throw new Error(`No API key for ${model.provider}/${model.id}`);
 	};
 
 	const laneIsHeld = (lane: QueueLane): boolean => {
@@ -314,10 +388,26 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 	): Promise<boolean> => {
 		if (items.length === 0) return false;
 		const pendingBefore = ctx.hasPendingMessages();
-		renderQueue(ctx);
 		try {
-			for (const item of items) {
-				pi.sendUserMessage(userContent(item), { deliverAs: lane, expandPromptTemplates: true });
+			const models = ctx.modelRegistry.getAvailable();
+			const first = resolveDelivery(items[0], models, pi);
+			if ("error" in first) throw new Error(first.error);
+			const deliveries = [first];
+			const target = first.model ?? ctx.model;
+			for (let index = 1; index < items.length; index += 1) {
+				const next = resolveDelivery(items[index], models, pi);
+				if ("error" in next || (next.model && !modelsAreEqual(next.model, target))) {
+					queue.prependMany(items.splice(index));
+					break;
+				}
+				deliveries.push(next);
+			}
+			renderQueue(ctx);
+			if (first.model) await switchModel(first.model);
+			for (const [index, delivery] of deliveries.entries()) {
+				// Pi checks slash commands asynchronously. Let that check finish before the next row.
+				if (index > 0) await setImmediate();
+				pi.sendUserMessage(delivery.content, { deliverAs: lane, expandPromptTemplates: true });
 			}
 			// sendUserMessage is fire-and-forget. Keep the awaited boundary
 			// handler open until async input preflight reaches Pi's native queue.
@@ -349,7 +439,8 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 		return deliverBatchToNativeQueue(ctx, lane, items);
 	};
 
-	const dispatchFromIdle = (ctx: ExtensionContext): boolean => {
+	const dispatchFromIdle = async (ctx: ExtensionContext): Promise<boolean> => {
+		if (idleDispatch) return false;
 		activeContext = ctx;
 		const lane: QueueLane | undefined = queue.laneLength("steer") > 0
 			? "steer"
@@ -362,12 +453,18 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 		}
 		const next = queue.shift(lane);
 		if (!next) return false;
+		idleDispatch = next;
 		paused = false;
 		renderQueue(ctx);
 		try {
-			pi.sendUserMessage(userContent(next), { expandPromptTemplates: true });
+			const delivery = resolveDelivery(next, ctx.modelRegistry.getAvailable(), pi);
+			if ("error" in delivery) throw new Error(delivery.error);
+			if (delivery.model) await switchModel(delivery.model);
+			if (idleDispatch !== next) return false;
+			pi.sendUserMessage(delivery.content, { deliverAs: lane, expandPromptTemplates: true });
 			return true;
 		} catch (error) {
+			if (idleDispatch !== next) return false;
 			queue.prepend(next);
 			renderQueue(ctx);
 			ctx.ui.notify(
@@ -375,6 +472,8 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 				"error",
 			);
 			return false;
+		} finally {
+			if (idleDispatch === next) idleDispatch = undefined;
 		}
 	};
 
@@ -462,6 +561,19 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 				return candidate.isShowingAutocomplete?.() ?? false;
 			};
 
+			// Pi runs a submitted /model line as its built-in command, so the queue
+			// claims `/model <model> <message>` before the editor submits it.
+			const queueModelCommand = (lane: QueueLane): boolean => {
+				const text = (editor.getExpandedText?.() ?? editor.getText()).trim();
+				const command = parseModelCommand(text);
+				if (!command || !findModel(command.reference, ctx.modelRegistry.getAvailable())) return false;
+				editor.addToHistory?.(text);
+				editor.setText("");
+				acceptRow(ctx, lane, text, undefined);
+				if (ctx.isIdle()) dispatchFromIdle(ctx);
+				return true;
+			};
+
 			renderInlineEditor = (width: number): string[] => {
 				renderingInline = true;
 				try {
@@ -529,6 +641,13 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 						return;
 					}
 					}
+				const modelCommandLane: QueueLane | undefined =
+					keybindings.matches(data, "tui.input.submit") && !isShowingAutocomplete()
+						? "steer"
+						: keybindings.matches(data, "app.message.followUp")
+							? "followUp"
+							: undefined;
+				if (modelCommandLane && queueModelCommand(modelCommandLane)) return;
 				handleInput(data);
 			};
 			return editor;
@@ -558,7 +677,7 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 			queue.enqueue("followUp", text, collectInputImages(undefined));
 			paused = false;
 			renderQueue(ctx);
-			if (ctx.isIdle()) dispatchFromIdle(ctx);
+			if (ctx.isIdle()) await dispatchFromIdle(ctx);
 		},
 	});
 
@@ -592,26 +711,9 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 			return { action: "handled" };
 		}
 
-		if (event.streamingBehavior === "steer") {
-			queue.enqueue("steer", event.text, collectInputImages(event.images));
-			acceptedSteerSequence += 1;
-			const acceptedEvent: QueueSteerAcceptedEventV1 = {
-				version: 1,
-				producer: "pi-queue-steer",
-				producerEpochId,
-				sessionId: ctx.sessionManager.getSessionId(),
-				sequence: acceptedSteerSequence,
-			};
-			pi.events.emit(QUEUE_STEER_ACCEPTED_EVENT, acceptedEvent);
-			paused = false;
-			renderQueue(ctx);
-			return { action: "handled" };
-		}
-
-		if (event.streamingBehavior === "followUp") {
-			queue.enqueue("followUp", event.text, collectInputImages(event.images));
-			paused = false;
-			renderQueue(ctx);
+		// Pi still reports idle while setModel is running. Keep later input behind the pending row.
+		if (event.streamingBehavior || idleDispatch) {
+			acceptRow(ctx, event.streamingBehavior ?? "steer", event.text, event.images);
 			return { action: "handled" };
 		}
 
@@ -642,10 +744,10 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 		await dispatchLaneAtBoundary(ctx, "followUp");
 	});
 
-	pi.on("agent_settled", (_event, ctx) => {
+	pi.on("agent_settled", async (_event, ctx) => {
 		activeContext = ctx;
 		renderQueue(ctx);
-		if (!paused && !editSession && queue.length > 0 && ctx.isIdle()) dispatchFromIdle(ctx);
+		if (!paused && !editSession && queue.length > 0 && ctx.isIdle()) await dispatchFromIdle(ctx);
 	});
 
 	pi.on("session_shutdown", () => {
@@ -656,6 +758,7 @@ export default function queueSteerExtension(pi: ExtensionAPI) {
 		editorInstallTimer = undefined;
 		editSession = undefined;
 		settingsManager = undefined;
+		idleDispatch = undefined;
 		paused = false;
 		queue.clear();
 	});

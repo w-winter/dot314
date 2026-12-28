@@ -120,6 +120,7 @@ test("empty drafts remove text-only rows but preserve image-only rows", () => {
 
 class MockEditor {
 	private text = "";
+	readonly inputs: string[] = [];
 	onSubmit?: (text: string) => void;
 	onChange?: (text: string) => void;
 
@@ -132,7 +133,9 @@ class MockEditor {
 		this.onChange?.(text);
 	}
 
-	handleInput(_data: string): void {}
+	handleInput(data: string): void {
+		this.inputs.push(data);
+	}
 
 	render(width: number): string[] {
 		const border = "─".repeat(width);
@@ -154,6 +157,7 @@ function createHarness(options: { cwd?: string; projectTrusted?: boolean; failSe
 	const handlers = new Map<string, Handler[]>();
 	const commands = new Map<string, Handler>();
 	const sent: Array<{ content: UserMessageContent; options: DeliveryOptions | undefined }> = [];
+	const deliveryLog: Array<{ model: string } | { content: UserMessageContent }> = [];
 	const notifications: Array<{ message: string; level: string }> = [];
 	const eventHandlers = new Map<string, EventHandler[]>();
 	const emittedEvents: Array<{ channel: string; payload: QueueSteerAcceptedEventV1 }> = [];
@@ -200,6 +204,12 @@ function createHarness(options: { cwd?: string; projectTrusted?: boolean; failSe
 		isIdle: () => idle,
 		isProjectTrusted: () => options.projectTrusted ?? true,
 		hasPendingMessages: () => pending,
+		modelRegistry: {
+			getAvailable: () => [
+				{ provider: "anthropic", id: "claude-opus-5-5" },
+				{ provider: "openai-codex", id: "gpt-6.3-astra" },
+			],
+		},
 		sessionManager: {
 			getSessionId: () => sessionId,
 		},
@@ -231,9 +241,17 @@ function createHarness(options: { cwd?: string; projectTrusted?: boolean; failSe
 		registerCommand(name: string, options: { handler: Handler }) {
 			commands.set(name, options.handler);
 		},
+		getCommands() {
+			return Array.from(commands.keys(), (name) => ({ name, source: "extension" }));
+		},
+		async setModel(model: { provider: string; id: string }) {
+			deliveryLog.push({ model: `${model.provider}/${model.id}` });
+			return true;
+		},
 		sendUserMessage(content: UserMessageContent, deliveryOptions?: DeliveryOptions) {
 			if (options.failSend) throw new Error("delivery failed");
 			sent.push({ content, options: deliveryOptions });
+			deliveryLog.push({ content });
 			if (deliveryOptions?.deliverAs) pending = true;
 		},
 	};
@@ -254,6 +272,7 @@ function createHarness(options: { cwd?: string; projectTrusted?: boolean; failSe
 			return commands.get(name)?.(args, context);
 		},
 		sent,
+		deliveryLog,
 		notifications,
 		emittedEvents,
 		get editor() {
@@ -640,6 +659,77 @@ test("/followup queues a visible follow-up without requiring Alt+Enter", async (
 		content: "check the tests afterward",
 		options: { deliverAs: "followUp", expandPromptTemplates: true },
 	});
+});
+
+test("Enter and Alt+Enter queue /model lines and switch models just before delivery", async () => {
+	const harness = createHarness();
+	await harness.emit("session_start");
+
+	harness.editor.setText("/model openai-codex/gpt-6.3-astra steer as Astra");
+	harness.editor.handleInput("enter");
+	harness.editor.setText("/model claude-opus-5-5 follow up as Opus");
+	harness.editor.handleInput("alt-enter");
+	assert.equal(harness.editor.getText(), "");
+	assert.deepEqual(harness.editor.inputs, []);
+	assert.equal(harness.emittedEvents.length, 1);
+	assert.deepEqual(harness.deliveryLog, []);
+
+	await harness.emit("turn_end", { message: { role: "assistant", stopReason: "toolUse" } });
+	harness.clearPending();
+	await harness.emit("agent_end");
+	assert.deepEqual(harness.deliveryLog, [
+		{ model: "openai-codex/gpt-6.3-astra" },
+		{ content: "steer as Astra" },
+		{ model: "anthropic/claude-opus-5-5" },
+		{ content: "follow up as Opus" },
+	]);
+	assert.deepEqual(harness.sent.map((message) => message.options?.deliverAs), ["steer", "followUp"]);
+});
+
+test("leaves /model input that does not start with a model name to Pi", async () => {
+	const harness = createHarness();
+	await harness.emit("session_start");
+
+	harness.editor.setText("/model claude opus");
+	harness.editor.handleInput("enter");
+	assert.deepEqual(harness.editor.inputs, ["enter"]);
+	assert.equal(harness.widget, undefined);
+});
+
+test("keeps a queued /model row queued when its model is unavailable at delivery", async () => {
+	const harness = createHarness();
+	await harness.emit("session_start");
+	await enqueue(harness, "followUp", "/model openai-codex/gpt-9 hello");
+
+	await harness.emit("agent_end");
+	assert.deepEqual(harness.deliveryLog, []);
+	assert.match(renderWidget(harness), /gpt-9 hello/u);
+	assert.equal(harness.notifications.at(-1)?.level, "error");
+	assert.match(harness.notifications.at(-1)?.message ?? "", /openai-codex\/gpt-9/u);
+});
+
+test("a rejected nested command stays editable and can be corrected", async () => {
+	const harness = createHarness();
+	await harness.emit("session_start");
+	harness.setIdle(true);
+	await harness.invokeCommand("followup", "/model gpt-6.3-astra /followup later");
+	assert.deepEqual(harness.deliveryLog, []);
+	assert.match(harness.notifications.at(-1)?.message ?? "", /\/followup/u);
+	harness.editor.handleInput("alt-up");
+	assert.equal(harness.editor.getText(), "/model gpt-6.3-astra /followup later");
+	harness.editor.setText("corrected");
+	harness.editor.handleInput("enter");
+	assert.deepEqual(harness.deliveryLog, [{ content: "corrected" }]);
+});
+
+test("shutting down during an idle switch cancels the pending send", async () => {
+	const harness = createHarness();
+	await harness.emit("session_start");
+	harness.setIdle(true);
+	const starting = harness.invokeCommand("followup", "/model gpt-6.3-astra cancelled");
+	await harness.emit("session_shutdown");
+	await starting;
+	assert.equal(harness.sent.length, 0);
 });
 
 test("/followup rejects an empty message", async () => {

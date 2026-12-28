@@ -15,6 +15,9 @@
 - Add `/followup <message>` for terminals that cannot reliably send the follow-up key chord.
 - Allow edited rows to switch queues with `Option+Enter`, `/followup <message>` or `/steer <message>`.
 - Attach screenshots staged by `screenshots-picker` to keyboard submissions and `/followup` commands.
+- Queue `/model <model> <message>` with `Enter` or `Option+Enter` to switch to that model just before the message is delivered.
+- Split `all` batches at model changes and keep later input in order while an idle session switches models.
+- Reject extension commands inside queued messages and keep the row available for editing.
 
 ## 0.1.0 — 2026-07-16
 

@@ -40,10 +40,7 @@ export class DeliveryQueue<TImage = unknown> {
 	}
 
 	prependMany(items: readonly QueuedMessage<TImage>[]): void {
-		for (let index = items.length - 1; index >= 0; index -= 1) {
-			const item = items[index];
-			this.prepend(item);
-		}
+		this.items = [...items.map((item) => this.copy(item)), ...this.items];
 	}
 
 	update(id: string, text: string, images?: readonly TImage[]): boolean {
