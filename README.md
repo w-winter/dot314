@@ -86,6 +86,7 @@ The skills and scripts below are outside the Git package. To use them, clone thi
 
 - [session-retrieval](skills/session-retrieval/) and [session-index](scripts/session-index/): search Pi, Claude Code, Codex, and Antigravity sessions with SQLite FTS5
 - [session-view](scripts/session-view/): print a session transcript, optionally with tool calls and results
+- [intercom-resume](skills/intercom-resume/): message a local Pi session that isn't connected to [Intercom](https://github.com/nicobailon/pi-intercom), resuming it in a Rex tab if it has closed
 - [agy-grounded-compaction](scripts/agy-grounded-compaction/) and [agy-session-ask](scripts/agy-session-ask/): grounded compaction and session queries for the Antigravity CLI
 - [gemini-orca](skills/gemini-orca/) and [gemini-rex](skills/gemini-rex/): consult Gemini, or delegate coding to it, through the Antigravity CLI in an Orca or Rex tab
 - [prose-review](skills/prose-review/): identify and mitigate recipient design issues in LLM prose (docs, comments, and prompts for other agents), such as the author assuming the reader shares its context window

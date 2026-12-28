@@ -15,6 +15,10 @@ See [Skills and scripts](../README.md#skills-and-scripts) for how to enable thes
   - The same workflow as `gemini-orca`, in an `agy` tab of the current Rex session. Rex reports when each Gemini turn ends, so the skill waits on that instead of reading the screen. Invoke with `/skill:gemini-rex`.
   - **Requires:** [Rex](https://www.superlogical.com/rex), the [`rex-pane-message`](../examples/skills/rex-pane-message/) skill's helpers in `~/.agents/skills/rex-pane-message/`, an authenticated Antigravity CLI (`agy`), `jq`, and `AGY_CLI_AUTO_COMPACT_OVERRIDE` set to the desired compaction threshold in Gemini tokens.
 
+- ● [`intercom-resume/`](intercom-resume/)
+  - Message a local Pi session missing from Intercom. If the session has closed, the skill resumes it in a new Rex tab before sending the message through Intercom.
+  - **Requires:** [pi-intercom](https://github.com/nicobailon/pi-intercom), [Rex](https://www.superlogical.com/rex), `jq`, and the [`rex-pane-message`](../examples/skills/rex-pane-message/) helpers.
+
 - ● [`orchestrate/`](orchestrate/)
   - Divides an approved plan by file ownership and dependencies, assigns cohesive work items to [`implementer`](../examples/agents/implementer.md) subagents, verifies each completion report against the actual changes, and checks the integrated diff. Invoke with `/skill:orchestrate`.
 
