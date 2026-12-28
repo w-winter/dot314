@@ -60,6 +60,10 @@ The [full extension reference](extensions/README.md#context-management) also cov
 | [protect-paths](extensions/protect-paths/) | bundle | Blocks `.git/` access, `node_modules/` writes, and Homebrew installs. Asks before deletes and piped shell commands |
 | [native-mcp-approvals](packages/pi-native-mcp-approvals/) | bundle, [npm](https://www.npmjs.com/package/pi-native-mcp-approvals) | Per-call approval for selected MCP tools, including calls from scripts |
 
+## Other extensions I use
+
+[Extensions by other authors](extensions/other-authors.md) lists the Pi extensions by other developers that I use and haven't forked and modified.
+
 ## Install
 
 > [!WARNING]
