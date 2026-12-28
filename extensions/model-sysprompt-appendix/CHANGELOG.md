@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.0] - 2026-12-28
+
+### Changed
+- Moved configuration from `model-sysprompt-appendix.json` to `config.json` in the same folder, and renamed the per-model `exact` key to `models`
+- `models` keys accept `*` patterns matched against `provider/model-id`. An exact key wins over any pattern, and among matching patterns the one with the most characters other than `*` wins
+- `/model-sysprompt-appendix status` reports the matching key and the config file in use
+
+### Deprecated
+- `model-sysprompt-appendix.json` with an `exact` key is still read when `config.json` does not exist. Support for it ends in 1.0.0
+
 ## [0.1.3] - 2026-12-14
 
 ### Fixed

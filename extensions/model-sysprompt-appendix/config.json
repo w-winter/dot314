@@ -1,0 +1,9 @@
+{
+  "includeModelLine": false,
+  "default": "",
+  "models": {
+    "*/claude-*": "Write in plain English.",
+    "*/claude-opus-4-5": "Write in plain English. Keep replies under 200 words.",
+    "*/gpt-*": "Avoid single-sentence paragraphs; group related points into short multi-sentence paragraphs."
+  }
+}
