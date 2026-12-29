@@ -49,7 +49,7 @@ import { homedir } from "os";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 
-import { getAssistantModelName, installAssistantModelLabels } from "./assistant-model-label.ts";
+import { DEFAULT_MODEL_NAME_KEY, getAssistantModelName, installAssistantModelLabels } from "../_shared/tree-picker.ts";
 import { formatCustomEntryContent, formatCustomEntryPreview } from "./custom-entry.ts";
 import { createAnycopyEnterNavigationLauncher, runAnycopyEnterNavigation } from "./enter-navigation.ts";
 import { getKeyHelpWindow, renderKeyHelpLines } from "./key-help.ts";
@@ -160,7 +160,7 @@ const DEFAULT_KEYS: anycopyKeyConfig = {
 	clear: "shift+x",
 	toggleLabelTimestamps: "shift+t",
 	toggleEntryTimestamps: "shift+ctrl+t",
-	toggleModelNames: "shift+m",
+	toggleModelNames: DEFAULT_MODEL_NAME_KEY,
 	scrollDown: "shift+down",
 	scrollUp: "shift+up",
 	pageDown: "shift+pagedown",

@@ -21,7 +21,9 @@ test('npm pack refreshes stale branch-out code with user-level ignore-scripts en
   });
   for (const file of [
     'scripts/pi-package-prepack.mjs',
+    'extensions/_shared/tree-picker.ts',
     'extensions/branch-out/index.ts',
+    'extensions/branch-out/CHANGELOG.md',
     'extensions/branch-out/config.json.example',
     'LICENSE',
   ]) {

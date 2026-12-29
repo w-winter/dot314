@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { stripVTControlCharacters } from "node:util";
 
 import {
 	BoundaryPickerCompatibilityError,
@@ -19,6 +20,7 @@ import {
 	resolveBoundarySelection,
 	type BoundaryPickerModel,
 	type BoundaryPickerRow,
+	type BoundaryPickerSelection,
 	type BoundaryPickerThemeLike,
 	type ToolHorizonTreeNode,
 	type PickerSessionEntry,
@@ -704,6 +706,7 @@ test("test_compose_overlay_lines_preserves_status_and_tree_rows_on_short_termina
 		treeRegion: { start: CHROME_LINES.length, count: 2, focusedOffset: 0 },
 		statusLines: ["---", "  Tool horizon begins at this entry · −5.0k context tokens", "  hint"],
 		renderPreview: (height) => Array.from({ length: height }, () => "preview"),
+		minPreviewRows: 1,
 		height: 6,
 	});
 
@@ -714,14 +717,13 @@ test("test_compose_overlay_lines_preserves_status_and_tree_rows_on_short_termina
 });
 
 test("test_compose_overlay_lines_preserves_focused_row_when_tree_window_is_cropped", () => {
-	// The native selector keeps a five-row minimum window, so a cropped pane can easily cut the cursor
-	// off the bottom — which is exactly where initial focus lands.
 	const rows = ["○ row-0", "○ row-1", "○ row-2", "○ row-3", "○ row-4"];
 	const composed = composeOverlayLines({
 		selectorLines: [...CHROME_LINES, ...rows, "(5/5)", "", "───"],
 		treeRegion: { start: CHROME_LINES.length, count: rows.length, focusedOffset: 4 },
 		statusLines: ["---", "  status", "  hint"],
 		renderPreview: () => [],
+		minPreviewRows: 1,
 		height: 7,
 	});
 
@@ -737,6 +739,7 @@ test("test_compose_overlay_lines_reports_focused_row_hidden_when_no_row_fits", (
 		treeRegion: { start: CHROME_LINES.length, count: 1, focusedOffset: 0 },
 		statusLines: ["---", "  status", "  hint"],
 		renderPreview: () => [],
+		minPreviewRows: 1,
 		height: 3,
 	});
 
@@ -752,6 +755,7 @@ test("test_compose_overlay_lines_reports_focused_row_hidden_when_region_is_unloc
 		treeRegion: { start: CHROME_LINES.length, count: 0, focusedOffset: -1 },
 		statusLines: ["  status"],
 		renderPreview: () => [],
+		minPreviewRows: 1,
 		height: 20,
 	});
 	assert.equal(composed.focusedRowVisible, false);
@@ -763,6 +767,7 @@ test("test_compose_overlay_lines_fills_and_clamps_to_height", () => {
 		treeRegion: { start: 0, count: 1, focusedOffset: 0 },
 		statusLines: ["status"],
 		renderPreview: (height) => Array.from({ length: height }, (_, index) => `preview-${index}`),
+		minPreviewRows: 1,
 		height: 5,
 	});
 	assert.equal(composed.lines.length, 5);
@@ -775,6 +780,7 @@ test("test_compose_overlay_lines_fills_and_clamps_to_height", () => {
 		treeRegion: { start: 0, count: 1, focusedOffset: 0 },
 		statusLines: ["status"],
 		renderPreview: () => ["preview"],
+		minPreviewRows: 1,
 		height: 0,
 	});
 	assert.deepEqual(zero.lines, []);
@@ -929,37 +935,66 @@ test("test_render_boundary_picker_status_reports_hidden_current_horizon", () => 
 	assert.equal(lines.at(-1), "  Current horizon is on a row hidden by the active filter");
 });
 
-test("test_tool_horizon_picker_overlay_renders_with_preview_space", async () => {
+test("the horizon picker keeps the selected reply and scroll position across model and preview toggles", async () => {
 	initTheme();
-	const fixture = buildFixture();
-	const model = buildModelOrThrow();
-	let renderedLines: string[] = [];
+	const body = Array.from({ length: 40 }, (_, i) => `paragraph ${i}`).join("\n\n");
+	const rawPayload = Array.from({ length: 20 }, (_, i) => ({
+		...assistantText(`reply ${i}\n\n${body}`), model: `model-${i}`, provider: "example",
+	}));
+	const entries = rawPayload.map((message, i) => messageEntry(String(i), message, i ? String(i - 1) : undefined));
+	const fullTree = linearTree(entries);
+	const model = buildModelOrThrow({
+		fullTree, rawPayload,
+		currentBranchEntryIds: new Set(entries.map(({ id }) => id)),
+		entryIdToRawPayloadIndex: new Map(entries.map(({ id }, i) => [id, i])),
+	});
 	const context = {
 		ui: {
 			custom: async (factory: (
 				tui: { terminal: { rows: number }; requestRender(): void; setFocus(component: unknown): void },
 				theme: { fg(color: string, text: string): string; bold(text: string): string },
 				keybindings: unknown,
-				done: (value: unknown) => void,
-			) => { render(width: number): string[] }) => {
+				done: (value: BoundaryPickerSelection | null) => void,
+			) => { render(width: number): string[]; handleInput(data: string): void }) => {
+				let selected: BoundaryPickerSelection | null = null;
+				const terminal = { rows: 40 };
 				const overlay = factory(
-					{ terminal: { rows: 40 }, requestRender() {}, setFocus() {} },
+					{ terminal, requestRender() {}, setFocus() {} },
 					{ fg: (_color, text) => text, bold: (text) => text },
 					undefined,
-					() => {},
+					(value) => { selected = value; },
 				);
-				renderedLines = overlay.render(100);
-				return null;
+				const render = (width = 100) => overlay.render(width).map(stripVTControlCharacters);
+				const initial = render();
+				assert.equal(initial.length, 40);
+				assert.ok(initial.some(line => line.includes("Tool horizon begins at this entry")));
+				terminal.rows = 16;
+				overlay.handleInput("\t");
+				const short = render(50);
+				assert.ok(short.some(line => line.includes("assistant: reply 19")));
+				assert.ok(short.some(line => line.startsWith("reply 19")));
+				overlay.handleInput("\t");
+				terminal.rows = 40;
+				assert.deepEqual(render(), initial);
+				overlay.handleInput("M");
+				overlay.handleInput("\x1b[1;2B");
+				const compact = render();
+				assert.ok(compact.some(line => /model-19: reply 19.*context tokens/.test(line)));
+				overlay.handleInput("\t");
+				const expanded = render();
+				const paragraphs = (lines: string[]) => lines.filter(line => line.startsWith("paragraph"));
+				assert.ok(paragraphs(expanded).length > paragraphs(compact).length);
+				assert.ok(expanded.some(line => line.includes("1 line(s) above")));
+				overlay.handleInput("\t");
+				assert.deepEqual(render(), compact);
+				overlay.handleInput("M");
+				assert.ok(render().some(line => line.includes("assistant: reply 19")));
+				overlay.handleInput("\r");
+				return selected;
 			},
 		},
 	} as unknown as ExtensionContext;
 
-	await showToolHorizonBoundaryPicker(context, {
-		fullTree: fixture.fullTree,
-		currentLeafId: "e5",
-		model,
-	});
-
-	assert.equal(renderedLines.length, 40);
-	assert.ok(renderedLines.some((line) => line.includes("Tool horizon begins at this entry")));
+	const selected = await showToolHorizonBoundaryPicker(context, { fullTree, currentLeafId: "19", model });
+	assert.equal(selected?.entryId, "19");
 });

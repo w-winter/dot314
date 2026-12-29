@@ -1,5 +1,8 @@
 {
   "launchMode": "split",
   "splitDirection": "right",
-  "preserveFocus": true
+  "preserveFocus": true,
+  "keys": {
+    "toggleModelNames": "shift+m"
+  }
 }

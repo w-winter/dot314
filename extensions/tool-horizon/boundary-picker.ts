@@ -17,8 +17,16 @@ import {
 	type Component,
 	type Focusable,
 	type Keybinding,
+	type KeyId,
 } from "@earendil-works/pi-tui";
 
+import {
+	installAssistantModelLabels,
+	parseModelNameToggleKey,
+	pickerTreeRows,
+	previewScrollDelta,
+	validateTreeRowRenderer,
+} from "../_shared/tree-picker.ts";
 import {
 	assertFilteredNodesShape,
 	buildNodeMap,
@@ -43,9 +51,6 @@ import {
 export { BoundaryPickerCompatibilityError } from "./boundary-model.ts";
 
 const FLASH_DURATION_MS = 2000;
-
-/** Fraction of terminal height handed to the tree selector, matching the sibling anycopy overlay */
-const SELECTOR_HEIGHT_RATIO = 0.65;
 
 /** Horizontal chrome this overlay adds around the native tree ("  " indent on every row) */
 const OVERLAY_HORIZONTAL_CHROME = 2;
@@ -102,7 +107,7 @@ const NATIVE_HELP_TOKENS = ["filters", "copy"] as const;
 	* keybinding manager so a rebound key is described correctly.
 	*/
 class BoundaryPickerHelp implements Component {
-	constructor(private readonly theme: BoundaryPickerThemeLike) {}
+	constructor(private readonly theme: BoundaryPickerThemeLike, private readonly modelKey: KeyId) {}
 
 	invalidate(): void {}
 
@@ -117,6 +122,8 @@ class BoundaryPickerHelp implements Component {
 		const items = [
 			hint([primaryKey("tui.select.up"), primaryKey("tui.select.down")], "move"),
 			hint([primaryKey("tui.editor.cursorLeft"), primaryKey("tui.editor.cursorRight")], "page"),
+			hint(["tab"], "resize preview"),
+			hint([this.modelKey], "model names"),
 			hint(["shift+up", "shift+down"], "scroll preview"),
 			hint(["shift+pageUp", "shift+pageDown"], "page preview"),
 			hint(
@@ -207,6 +214,8 @@ function readTreeListInternals(treeList: unknown): TreeListInternals {
 }
 
 class BoundaryPickerOverlay implements Focusable {
+	private showModelNames = false;
+	private previewExpanded = false;
 	private flashMessage: { text: string; tone: "warning" | "error" } | null = null;
 	private flashTimer: ReturnType<typeof setTimeout> | null = null;
 	private previewScrollOffset = 0;
@@ -233,7 +242,10 @@ class BoundaryPickerOverlay implements Focusable {
 		private readonly requestRender: () => void,
 		private readonly cancel: () => void,
 		private readonly theme: BoundaryPickerThemeLike,
-	) {}
+		private readonly modelKey: KeyId,
+	) {
+		installAssistantModelLabels(selector, () => this.showModelNames);
+	}
 
 	get focused(): boolean {
 		return this._focused;
@@ -293,27 +305,17 @@ class BoundaryPickerOverlay implements Focusable {
 			}
 		}
 
-		if (this.matchesPreviewScroll(data)) return;
-
-		this.selector.handleInput(data);
+		const scrollDelta = previewScrollDelta(data, this.lastPreviewHeight > 0 ? this.lastPreviewHeight : 10);
+		if (matchesKey(data, "tab")) {
+			this.previewExpanded = !this.previewExpanded;
+		} else if (matchesKey(data, this.modelKey)) {
+			this.showModelNames = !this.showModelNames;
+		} else if (scrollDelta !== 0) {
+			this.previewScrollOffset += scrollDelta;
+		} else {
+			this.selector.handleInput(data);
+		}
 		this.requestRender();
-	}
-
-	private matchesPreviewScroll(data: string): boolean {
-		const page = Math.max(1, (this.lastPreviewHeight > 0 ? this.lastPreviewHeight : 10) - 1);
-		const delta = matchesKey(data, "shift+up")
-			? -1
-			: matchesKey(data, "shift+down")
-				? 1
-				: matchesKey(data, "shift+pageUp")
-					? -page
-					: matchesKey(data, "shift+pageDown")
-						? page
-						: null;
-		if (delta === null) return false;
-		this.previewScrollOffset += delta;
-		this.requestRender();
-		return true;
 	}
 
 	private flash(text: string, tone: "warning" | "error"): void {
@@ -411,6 +413,7 @@ class BoundaryPickerOverlay implements Focusable {
 		const height = this.getTermHeight();
 		if (this.compatibilityError) return this.renderCompatibilityPanel(width, height);
 
+		this.internals.maxVisibleLines = pickerTreeRows(height, this.previewExpanded);
 		const selectorLines = this.selector.render(width);
 		// The patched tree render runs inside the call above, so a shape mismatch is known now. Nothing
 		// downstream (status, visibility checks, preview) may touch internals whose invariants just failed.
@@ -428,6 +431,8 @@ class BoundaryPickerOverlay implements Focusable {
 					: { start: treeStart, count: this.treeRegion.count, focusedOffset: this.treeRegion.focusedOffset },
 			statusLines: this.renderStatus(width),
 			renderPreview: (previewHeight) => this.renderPreview(width, previewHeight),
+			// Give rows freed by Tab to the preview before restoring cropped title and help lines.
+			minPreviewRows: 1 + pickerTreeRows(height, false) - this.internals.maxVisibleLines,
 			height,
 		});
 		this.focusedRowVisible = composed.focusedRowVisible;
@@ -465,10 +470,11 @@ export async function showToolHorizonBoundaryPicker(
 		fullTree: readonly ToolHorizonTreeNode[];
 		currentLeafId: string | null;
 		model: BoundaryPickerModel;
+		toggleModelNames?: string;
 	},
 ): Promise<BoundaryPickerSelection | null> {
+	const modelKey = parseModelNameToggleKey(request.toggleModelNames);
 	return ctx.ui.custom<BoundaryPickerSelection | null>((tui, theme, _kb, done) => {
-		const termRows = tui.terminal.rows;
 		const nodeById = buildNodeMap(request.fullTree);
 
 		// The selector is constructed before the overlay exists, so route selection through a holder
@@ -478,7 +484,7 @@ export async function showToolHorizonBoundaryPicker(
 		const selector = new TreeSelectorComponent(
 			request.model.displayedTree as never,
 			request.currentLeafId,
-			Math.floor(termRows * SELECTOR_HEIGHT_RATIO),
+			tui.terminal.rows,
 			(entryId: string) => {
 				const selection = selectionHandler.handle?.(entryId) ?? null;
 				if (selection) done(selection);
@@ -494,7 +500,10 @@ export async function showToolHorizonBoundaryPicker(
 		// picker fails closed instead of presenting a tree with no availability or estimate information.
 		const treeList = selector.getTreeList() as unknown as TreeListLike;
 		const internals = readTreeListInternals(treeList);
-		replaceNativeHelpRow(selector, new BoundaryPickerHelp(theme as BoundaryPickerThemeLike));
+		if (!validateTreeRowRenderer(selector)) {
+			throw new BoundaryPickerCompatibilityError("getEntryDisplayText is not a function");
+		}
+		replaceNativeHelpRow(selector, new BoundaryPickerHelp(theme, modelKey));
 
 		const overlay = new BoundaryPickerOverlay(
 			selector,
@@ -504,7 +513,8 @@ export async function showToolHorizonBoundaryPicker(
 			() => tui.terminal.rows,
 			() => tui.requestRender(),
 			() => done(null),
-			theme as BoundaryPickerThemeLike,
+			theme,
+			modelKey,
 		);
 		selectionHandler.handle = (entryId) => overlay.handleEntrySelection(entryId);
 		const originalRender = treeList.render.bind(treeList);
@@ -519,7 +529,7 @@ export async function showToolHorizonBoundaryPicker(
 					maxVisibleLines: internals.maxVisibleLines,
 					width,
 					rowsByEntryId: request.model.rowsByEntryId,
-					theme: theme as BoundaryPickerThemeLike,
+					theme,
 				});
 				// The trailing line is the component's own status line, never a selectable entry.
 				const rowCount = internals.filteredNodes.length === 0 ? 0 : Math.max(0, decorated.length - 1);

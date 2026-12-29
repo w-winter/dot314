@@ -22,6 +22,14 @@ import { Key, Markdown, matchesKey, truncateToWidth } from "@earendil-works/pi-t
 import { Type, type Static, type TSchema } from "typebox"
 import { Value } from "typebox/value"
 
+import {
+	installAssistantModelLabels,
+	parseModelNameToggleKey,
+	pickerTreeRows,
+	previewScrollDelta,
+	validateTreeRowRenderer,
+} from "../_shared/tree-picker.ts"
+
 const TERMINAL_FLAG = "branch-out-terminal"
 const STATUS_KEY = "branch-out-terminal"
 const BRANCH_LAUNCH_CUSTOM_TYPE = "branch-out-launch"
@@ -63,6 +71,7 @@ type ExtensionConfig = {
 	splitDirection: SplitDirection
 	splitDirectionPreferences: SplitDirection[]
 	preserveFocus: boolean
+	keys?: { toggleModelNames?: string }
 }
 
 type LayoutLeafState = {
@@ -134,6 +143,7 @@ function loadConfig(): ExtensionConfig {
 			splitDirection: splitDirectionPreferences[0],
 			splitDirectionPreferences,
 			preserveFocus,
+			keys: parsed.keys,
 		}
 	} catch {
 		return {
@@ -572,7 +582,6 @@ function buildTreeForkSelection(
 const MAX_PREVIEW_CHARS = 7_000
 const MAX_PREVIEW_LINES = 200
 const MAX_PREVIEW_PARENT_DEPTH = 30
-const SELECTOR_HEIGHT_RATIO = 0.65
 
 type SessionTree = ReturnType<ExtensionCommandContext["sessionManager"]["getTree"]>
 
@@ -656,9 +665,11 @@ async function selectSessionTreeEntry(
 	tree: SessionTree,
 	currentLeafId: string | null,
 ): Promise<string | undefined> {
+	const modelKey = parseModelNameToggleKey(loadConfig().keys?.toggleModelNames)
 	return ctx.ui.custom<string | undefined>((tui, theme, keybindings, done) => {
 		let editingLabel = false
 		let expanded = false
+		let showModelNames = false
 		let scrollOffset = 0
 		let previewHeight = 1
 		let canSelect = false
@@ -674,7 +685,7 @@ async function selectSessionTreeEntry(
 		const selector = new TreeSelectorComponent(
 			tree,
 			currentLeafId,
-			Math.floor(tui.terminal.rows * SELECTOR_HEIGHT_RATIO),
+			tui.terminal.rows,
 			(id) => { if (canSelect) done(id) },
 			() => done(undefined),
 			(entryId, label) => {
@@ -690,21 +701,22 @@ async function selectSessionTreeEntry(
 		// and retain the native list so selection, search, folding and labels stay native.
 		const viewport = treeList as unknown as { maxVisibleLines: number }
 		const children = selector.children
-		if (!Number.isInteger(viewport.maxVisibleLines) || children.length <= 3
+		if (!Number.isInteger(viewport.maxVisibleLines) || !validateTreeRowRenderer(selector)
+			|| children.length <= 3
 			|| !children[3].render(200).join(" ").includes("filters")) {
 			throw new Error("Pi's session tree layout changed; the branch preview needs an update")
 		}
+		installAssistantModelLabels(selector, () => showModelNames)
 		const key = (action: Parameters<typeof keybindings.getKeys>[0]) => keybindings.getKeys(action)[0] ?? ""
 		const help = {
 			invalidate() {},
 			render(width: number) {
 				return [
 					`${key("tui.select.up")}/${key("tui.select.down")} move · ${key("tui.editor.cursorLeft")}/${key("tui.editor.cursorRight")} page · ${key("app.tree.foldOrUp")}/${key("app.tree.unfoldOrDown")} branch · ${key("app.tree.editLabel")} label · ${key("app.tree.filter.cycleForward")} filters`,
-					`${key("tui.select.confirm")} fork · ${key("tui.select.cancel")} cancel · tab resize preview · shift+↑/↓ scroll · shift+pgup/pgdn page`,
+					`${key("tui.select.confirm")} fork · ${key("tui.select.cancel")} cancel · tab resize preview · ${modelKey} model names · shift+↑/↓ scroll · shift+pgup/pgdn page`,
 				].map((line) => truncateToWidth(theme.fg("dim", `  ${line}`), width))
 			},
 		}
-		// Preserve the native title, spacing and borders; only replace copy hints with fork guidance.
 		children[3] = help
 		const editLabel = treeList.onLabelEdit
 		treeList.onLabelEdit = (id, label) => {
@@ -721,6 +733,7 @@ async function selectSessionTreeEntry(
 				selector.invalidate()
 			},
 			handleInput(data: string) {
+				const scrollDelta = previewScrollDelta(data, previewHeight)
 				if (editingLabel) {
 					selector.handleInput(data)
 					if (keybindings.matches(data, "tui.select.cancel")) editingLabel = false
@@ -729,14 +742,10 @@ async function selectSessionTreeEntry(
 					else done(undefined)
 				} else if (matchesKey(data, Key.tab)) {
 					expanded = !expanded
-				} else if (matchesKey(data, "shift+up")) {
-					scrollOffset -= 1
-				} else if (matchesKey(data, "shift+down")) {
-					scrollOffset += 1
-				} else if (matchesKey(data, "shift+pageUp")) {
-					scrollOffset -= Math.max(1, previewHeight - 1)
-				} else if (matchesKey(data, "shift+pageDown")) {
-					scrollOffset += Math.max(1, previewHeight - 1)
+				} else if (matchesKey(data, modelKey)) {
+					showModelNames = !showModelNames
+				} else if (scrollDelta !== 0) {
+					scrollOffset += scrollDelta
 				} else if (!keybindings.matches(data, "app.message.copy")) {
 					// Recheck the viewport before accepting Enter after a terminal resize.
 					picker.render(tui.terminal.columns)
@@ -754,10 +763,8 @@ async function selectSessionTreeEntry(
 				if (!canSelect) return [fit(theme.fg("warning", "Resize terminal to choose a fork point. Esc cancels."))]
 				if (editingLabel) return selector.render(width).map(fit)
 
-				const treeRatio = expanded ? 0.3 : SELECTOR_HEIGHT_RATIO
-				const preferredTreeLines = Math.floor(Math.floor(height * treeRatio) / 2)
 				const availableTreeLines = height - chromeHeight - 4
-				viewport.maxVisibleLines = Math.max(1, Math.min(preferredTreeLines, availableTreeLines))
+				viewport.maxVisibleLines = Math.min(pickerTreeRows(height, expanded), availableTreeLines)
 				selector.invalidate()
 				const treeLines = selector.render(width)
 				previewHeight = Math.max(1, height - treeLines.length - 2)

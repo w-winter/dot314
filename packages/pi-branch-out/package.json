@@ -1,6 +1,6 @@
 {
   "name": "pi-branch-out",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Fork Pi sessions into split terminal panes or new tabs, with a history picker and live message previews, rotating layouts, and optional model selection and message queuing. Supports cmux, tmux, iTerm2, Terminal.app, Ghostty, Warp, and Orca.",
   "keywords": ["pi-package", "pi", "pi-coding-agent"],
   "license": "MIT",
@@ -27,6 +27,7 @@
   "dot314Prepack": {
     "copy": [
       { "from": "../../extensions/branch-out/index.ts", "to": "extensions/branch-out/index.ts" },
+      { "from": "../../extensions/_shared/tree-picker.ts", "to": "extensions/_shared/tree-picker.ts" },
       { "from": "../../extensions/branch-out/config.json.example", "to": "extensions/branch-out/config.json.example" },
       { "from": "../../extensions/branch-out/CHANGELOG.md", "to": "CHANGELOG.md" },
       { "from": "../../LICENSE", "to": "LICENSE" }

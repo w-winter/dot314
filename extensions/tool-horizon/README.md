@@ -95,6 +95,8 @@ Tool results are hidden by the initial `no-tools` filter because a horizon canno
 | `Enter` | Set the horizon at the focused row |
 | `↑` / `↓` | Move between rows |
 | `←` / `→` | Page through tree rows |
+| `Tab` | Switch between a larger tree and a larger preview of the focused entry |
+| `Shift+M` | Switch assistant rows between `assistant:` and the model ID recorded for each reply |
 | `Shift+↑` / `Shift+↓` | Scroll the preview by one line |
 | `Shift+PageUp` / `Shift+PageDown` | Page the preview |
 | Filter/search keys | Narrow the tree |
@@ -123,7 +125,10 @@ Edit `extensions/tool-horizon/config.json`:
 {
   "checkpointUseGuidance": "Review relevant listed paths before relying on hidden tool activity.",
   "warnBeforeRestoreAllThresholdPercent": 70,
-  "restoreAllAfterCompaction": true
+  "restoreAllAfterCompaction": true,
+  "keys": {
+    "toggleModelNames": "shift+m"
+  }
 }
 ```
 
@@ -131,6 +136,7 @@ Edit `extensions/tool-horizon/config.json`:
   - > Use the current request and retained conversation to identify only the listed paths needed for remaining work; inspect their current state before relying on prior observations. Do not inspect paths merely because they appear here
 - `warnBeforeRestoreAllThresholdPercent` is an integer from `0` to `100`. Tool Horizon warns before restoring all history when projected context use reaches this percentage.
 - `restoreAllAfterCompaction` defaults to `true`. Pi compaction restores all tool history and stops adding provenance checkpoints; run `/tool-horizon here` or `/tool-horizon pick` to establish a new horizon. Set it to `false` to retain the current horizon across compaction.
+- `keys.toggleModelNames` sets the shortcut for showing model IDs in the picker. It defaults to `shift+m`. The picker omits the provider, so a reply from `anthropic/claude-opus-4-6` shows `claude-opus-4-6:`.
 
 Reload the extension after editing the configuration.
 

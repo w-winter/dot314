@@ -45,7 +45,6 @@ import {
 } from "./core.ts";
 import {
 	buildBoundaryPickerModel,
-	type BoundaryPickerSelection,
 	type ToolHorizonTreeNode,
 	type ResolvedBoundaryMode,
 } from "./boundary-model.ts";
@@ -73,6 +72,7 @@ export type ToolHorizonConfig = {
 	checkpointUseGuidance: string;
 	warnBeforeRestoreAllThresholdPercent: number;
 	restoreAllAfterCompaction: boolean;
+	keys?: { toggleModelNames?: string };
 };
 
 type PendingBoundaryCommit = {
@@ -109,8 +109,10 @@ function loadConfig(): ToolHorizonConfig {
 			checkpointUseGuidance?: unknown;
 			warnBeforeRestoreAllThresholdPercent?: unknown;
 			restoreAllAfterCompaction?: unknown;
+			keys?: ToolHorizonConfig["keys"];
 		};
 		return {
+			keys: parsed.keys,
 			checkpointUseGuidance:
 				Value.Check(CheckpointUseGuidanceSchema, parsed.checkpointUseGuidance)
 					? parsed.checkpointUseGuidance.trim()
@@ -1010,20 +1012,16 @@ export default function toolHorizonExtension(pi: ExtensionAPI, config: ToolHoriz
 			return false;
 		}
 
-		let selection: BoundaryPickerSelection | null;
-		try {
-			selection = await showToolHorizonBoundaryPicker(ctx, {
-				fullTree,
-				currentLeafId: openedLeafId,
-				model,
-			});
-		} catch (error) {
-			if (error instanceof BoundaryPickerCompatibilityError) {
-				notify(ctx, error.message, "warning");
-				return false;
-			}
-			throw error;
-		}
+		const selection = await showToolHorizonBoundaryPicker(ctx, {
+			fullTree,
+			currentLeafId: openedLeafId,
+			model,
+			toggleModelNames: config.keys?.toggleModelNames,
+		}).catch((cause: unknown) => {
+			if (!(cause instanceof BoundaryPickerCompatibilityError)) throw cause;
+			notify(ctx, cause.message, "warning");
+			return null;
+		});
 		if (!selection) return false;
 
 		if (

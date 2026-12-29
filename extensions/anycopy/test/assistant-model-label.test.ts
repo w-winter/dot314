@@ -3,7 +3,7 @@ import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { initTheme, TreeSelectorComponent, type SessionTreeNode } from "@earendil-works/pi-coding-agent";
 
-import { installAssistantModelLabels } from "../assistant-model-label.ts";
+import { installAssistantModelLabels } from "../../_shared/tree-picker.ts";
 
 initTheme("dark", false);
 

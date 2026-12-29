@@ -10,7 +10,7 @@
  * that payload.
  */
 
-import { getLanguageFromPath, getMarkdownTheme, highlightCode } from "@earendil-works/pi-coding-agent";
+import { getLanguageFromPath, getMarkdownTheme, highlightCode, type Theme } from "@earendil-works/pi-coding-agent";
 import { Markdown, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 import {
@@ -47,9 +47,7 @@ export type ToolHorizonTreeNode = {
 };
 
 /** Minimal theme surface used by the pure renderers, so tests can supply a plain stub */
-export type BoundaryPickerThemeLike = {
-	fg: (color: string, text: string) => string;
-};
+export type BoundaryPickerThemeLike = Pick<Theme, "fg">;
 
 export type BoundaryUnavailableReason =
 	| "not-in-current-payload"
@@ -741,7 +739,8 @@ export function layoutHintItems(items: readonly string[], width: number): string
 	*
 	* Args:
 	*     args: rendered selector lines, where the selector's tree rows begin, how many there are, which
-	*           one holds the cursor, status lines, a preview renderer, and the terminal height
+	*           one holds the cursor, status lines, a preview renderer, the requested minimum preview
+	*           height, and the terminal height
 	*
 	* Returns:
 	*     Exactly `height` lines, how many tree rows remained visible, and whether the focused row is
@@ -752,15 +751,16 @@ export function composeOverlayLines(args: {
 	treeRegion: { start: number; count: number; focusedOffset: number };
 	statusLines: readonly string[];
 	renderPreview: (height: number) => string[];
+	minPreviewRows: number;
 	height: number;
 }): { lines: string[]; treeRowsVisible: number; focusedRowVisible: boolean } {
 	if (args.height <= 0) return { lines: [], treeRowsVisible: 0, focusedRowVisible: false };
 
 	const statusLines = args.statusLines.slice(0, args.height);
-	const selectorBudget = Math.max(0, args.height - statusLines.length);
-
 	const hasFocusedRow = args.treeRegion.focusedOffset >= 0 && args.treeRegion.focusedOffset < args.treeRegion.count;
 	const focusedLineIndex = hasFocusedRow ? args.treeRegion.start + args.treeRegion.focusedOffset : -1;
+	const available = args.height - statusLines.length;
+	const selectorBudget = hasFocusedRow && available > 1 ? Math.max(1, available - args.minPreviewRows) : available;
 
 	let selectorLines = args.selectorLines;
 	let treeStart = args.treeRegion.start;

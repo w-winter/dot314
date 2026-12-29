@@ -55,6 +55,7 @@ The selector uses Pi's native session tree, including search, filtering, folding
 | Key | Action |
 |-----|--------|
 | `Tab` | Toggle between a larger tree and a larger preview; both remain visible |
+| `Shift+M` | Switch assistant rows between `assistant:` and the model ID recorded for each reply |
 | `Shift+Up` / `Shift+Down` | Scroll the preview by one line |
 | `Shift+PageUp` / `Shift+PageDown` | Page through the preview |
 | `Enter` | Fork from the focused entry |
@@ -74,9 +75,14 @@ Config lives in `extensions/branch-out/config.json` next to the extension.
 {
   "launchMode": "split",
   "splitDirection": "right",
-  "preserveFocus": true
+  "preserveFocus": true,
+  "keys": {
+    "toggleModelNames": "shift+m"
+  }
 }
 ```
+
+Set `keys.toggleModelNames` to change the shortcut for showing model IDs in the history picker. The picker omits the provider, so a reply from `anthropic/claude-opus-4-6` shows `claude-opus-4-6:`.
 
 ### `launchMode`
 
