@@ -89,13 +89,15 @@ The bundled [skill-templates](extensions/skill-templates/) extension, also on [n
 
 The skills and scripts below are outside the Git package. To use them, clone this repository, add skill directories to the `skills` array in `~/.pi/agent/settings.json`, and run scripts from the checkout. The [skills list](skills/README.markdown) and [scripts reference](scripts/README.md) describe each one.
 
-- [build-flow](skills/build-flow/) and [review-flow](skills/review-flow/): plan and implement a change or start with an existing patch. Both coordinate independent reviews, apply fixes, and verify them
-- [session-retrieval](skills/session-retrieval/) and [session-index](scripts/session-index/): search Pi, Claude Code, Codex, and Antigravity sessions with SQLite FTS5
-- [session-view](scripts/session-view/): print a session transcript, optionally with tool calls and results
-- [intercom-resume](skills/intercom-resume/): message a local Pi session that isn't connected to [Intercom](https://github.com/nicobailon/pi-intercom), resuming it in a Rex tab if it has closed
-- [agy-grounded-compaction](scripts/agy-grounded-compaction/) and [agy-session-ask](scripts/agy-session-ask/): grounded compaction and session queries for the Antigravity CLI
-- [gemini-orca](skills/gemini-orca/) and [gemini-rex](skills/gemini-rex/): consult Gemini, or delegate coding to it, through the Antigravity CLI in an Orca or Rex tab
-- [prose-review](skills/prose-review/): identify and mitigate recipient design issues in LLM prose (docs, comments, and prompts for other agents), such as the author assuming the reader shares its context window
+- [agy-grounded-compaction](scripts/agy-grounded-compaction/) and [agy-session-ask](scripts/agy-session-ask/): Antigravity CLI hook that runs Pi's grounded compaction without spending Antigravity quota, paired with cited session queries across rewinds and forks
+- [prose-review](skills/prose-review/): audit docs, comments, and agent prompts for perspective-taking failures where a model leaks session jargon or omits grounding a cold reader needs
+- [session-retrieval](skills/session-retrieval/) and [session-index](scripts/session-index/): incremental SQLite FTS5 search with branch-aware lookup across Pi, Claude Code, Codex, and Antigravity sessions
+- [session-view](scripts/session-view/): print a readable transcript from Pi, Claude Code, Codex, Antigravity, or RepoPrompt logs, optionally with tool calls and results
+- [rex-pane-message](examples/skills/rex-pane-message/): message an agent in another [Rex](https://www.superlogical.com/rex) pane, such as from Pi to Claude Code, with no receiver setup once its turn settles
+- [delegate](skills/delegate/), [plan](skills/plan/), [orchestrate](skills/orchestrate/), and [review](skills/review/): standalone skills for clarifying tasks, critiqued planning, parallel implementation, and independent code review with isolated subagents and quoted parent-session messages
+- [build-flow](skills/build-flow/) and [review-flow](skills/review-flow/): `skill-templates` workflows for a full plan-to-review cycle or a review-and-fix pass on an existing patch
+- [intercom-resume](skills/intercom-resume/): message a local Pi session absent from [Intercom](https://github.com/nicobailon/pi-intercom) by resuming it in a new Rex tab first
+- [gemini-orca](skills/gemini-orca/) and [gemini-rex](skills/gemini-rex/): consult Gemini or delegate coding through an Antigravity CLI tab in Orca or Rex
 
 ## License
 

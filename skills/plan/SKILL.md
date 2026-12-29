@@ -6,11 +6,11 @@ disable-model-invocation: true
 
 # Planning
 
-Apply `../delegate/SKILL.md` (included in `build-flow`). This workflow is planning-only, so leave product source unchanged and stop before implementation.
+Follow `../delegate/SKILL.md`. Leave product source unchanged and stop before implementation.
 
 ## Choose the planner
 
-Use the planner setting from `build-flow`. Standalone planning defaults to `self` unless the user asks for delegation.
+Default to `self` unless the user asks for delegated planning.
 
 Use the active Pi Interactive Subagents definition for the chosen role. Match its `name` in `.pi/agents/` under the current working directory or in `$PI_CODING_AGENT_DIR/agents/` (normally `~/.pi/agent/agents/`). Project definitions take precedence. If you cannot read the required definition, report the blocker and stop.
 
@@ -23,7 +23,7 @@ If `planning` is an allowed name for `activate_preset` and `restore_preset` is a
 
 Keep the preset through questions, critique, and revisions, even when you end a turn to wait for replies. If the user changes the model or thinking level manually, keep their choice and don't reactivate the preset.
 
-Call `restore_preset({})` only for a preset you activated for this task. Outside `build-flow`, restore your settings before returning the plan. In `build-flow`, keep the preset until the user approves both the plan and the execution route. Restore on early exit in either workflow.
+Call `restore_preset({})` only for a preset you activated for this task. Restore your settings before returning the plan, or on early exit.
 
 ## Understand the change
 
@@ -46,8 +46,8 @@ In either mode, **you own the final document**. Verify the draft against the ori
 
 ## Challenge and finish
 
-Unless `build-flow` skips critique, send the assembled plan and original decision sources to a fresh `plan-critic` with `interactive: false`. Ask where the plan misstates the request, adds unnecessary work, or fails against the source. For a delegated draft, ask the critic to flag implementation details dropped without supporting evidence. Give it the planner's session path and identify the relevant round if the planner has since replied again.
+Unless the user asks to skip critique, send the assembled plan and original decision sources to a fresh `plan-critic` with `interactive: false`. Ask where the plan misstates the request, adds unnecessary work, or fails against the source. For a delegated draft, ask the critic to flag implementation details dropped without supporting evidence. Give it the planner's session path and identify the relevant round if the planner has since replied again.
 
 Read the critic's full reply. Verify each issue against source and intent, correct the plan, and briefly explain any rejected findings. Resolve material open choices with the user and record their answers.
 
-Check the finished plan against the original messages and governing documents in addition to your intent section. Confirm that a fresh implementer can tell what to change, what to leave alone, and how to verify the work. Return the plan path, proposed implementation boundary, critique outcome, and any unresolved decisions. Report the plan as incomplete if a required critique is missing or a blocking decision remains. Standalone planning ends here.
+Check the finished plan against the original messages and governing documents in addition to your intent section. Confirm that a fresh implementer can tell what to change, what to leave alone, and how to verify the work. Return the plan path, proposed implementation boundary, critique outcome, and any unresolved decisions. Report the plan as incomplete if a required critique is missing or a blocking decision remains. Planning ends here.

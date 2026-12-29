@@ -47,11 +47,11 @@ Maintainability review: `{% if named["skip-maintainability"] is defined %}skippe
 
 Use these settings throughout. In the raw invocation after this skill block, the first standalone `--` ends the options. Preserve everything after that separator as the verbatim task, including apostrophes, quotes, line breaks, and any further flags or separators.
 
-Check that the required Pi roles, subagent tools, and `interview` are available. Follow Direct delegation throughout. The protocols below are included in full, so apply each only at its named step and then return here. Keep the plan path, decisions, outstanding checks, and each child's session path in the conversation so you can resume after an interruption.
+Check that the required Pi roles, subagent tools, and `interview` are available. The protocols below already include `../delegate/SKILL.md`, `../plan/SKILL.md`, {% if executor_mode != "direct" %}`../orchestrate/SKILL.md`, {% endif %}and `../review/SKILL.md` in full, so do not re-read those files. Follow the included Direct delegation section throughout, apply each other protocol only at its named step, and return here. Where Build flow sets options, permissions, preset timing, or stopping points, follow Build flow over an included protocol's standalone defaults. Keep the plan path, decisions, outstanding checks, and each child's session path in the conversation so you can resume after an interruption.
 
 ## 1. Plan
 
-Follow the included Planning section with the settings above. Stop before approval while any required critique or blocking decision remains incomplete.
+Follow the included Planning section with the settings above{% if planner_mode == "self" %}, keeping any active `planning` preset until Step 2 records approval{% endif %}. Stop before approval while any required critique or blocking decision remains incomplete.
 
 ## 2. Agree on the plan and route
 
@@ -72,16 +72,16 @@ Once you've recorded approval, call `restore_preset({})` on its own if your `pla
 {% if executor_mode == "direct" %}
 Implement the approved plan yourself.
 {% elif executor_mode == "orchestrate" %}
-Follow Orchestrate with the approved plan.
+Follow Orchestrate with the approved plan, leaving staging for Step 5.
 {% else %}
-Implement the approved plan yourself for the direct route, or follow Orchestrate for delegated execution.
+Implement the approved plan yourself for the direct route, or follow Orchestrate for delegated execution, leaving staging for Step 5.
 {% endif %}
 
 Check each acceptance condition and run the required tests, builds, static checks, and applicable manual checks. Resolve failures caused by this work and distinguish unrelated baseline failures. Inspect Git status and the complete diff, including untracked files, and account for each change against the plan. Stop for renewed approval before adding responsibilities outside that boundary.
 
 ## 4. Review
 
-Follow Review for all scoped uncommitted changes against HEAD in each writable repository, using the maintainability setting above. Include validation evidence and authorize in-scope corrections by the approved route. Complete the follow-up verification in Review before closing the build.
+Follow Review for all scoped uncommitted changes against HEAD in each writable repository, {% if named["skip-maintainability"] is defined %}skipping `maintainability-reviewer`{% else %}running `maintainability-reviewer` in parallel{% endif %}. Include validation evidence and authorize in-scope corrections by the approved route. Complete the follow-up verification in Review before closing the build.
 
 ## 5. Finish
 

@@ -36,7 +36,7 @@ Maintainability review: `{% if named["skip-maintainability"] is defined %}skippe
 
 Use this setting throughout. In the raw invocation after this skill block, the first standalone `--` ends the options. Preserve everything after that separator as the verbatim task, including apostrophes, quotes, line breaks, and any further flags or separators.
 
-Check that the required Pi roles and subagent tools are available. Follow Direct delegation throughout. The protocols below are included in full, so apply each only at its named step and then return here. Keep the original request, decisions, outstanding checks, and each child's session path in the conversation so you can resume after an interruption.
+Check that the required Pi roles and subagent tools are available. The protocols below already include `../delegate/SKILL.md` and `../review/SKILL.md` in full, so do not re-read those files. Follow the included Direct delegation section throughout, apply Review only at Step 2, and return here. Where Review flow sets options, permissions, or stopping points, follow Review flow over an included protocol's standalone defaults. Keep the original request, decisions, outstanding checks, and each child's session path in the conversation so you can resume after an interruption.
 
 ## 1. Establish the boundary
 
@@ -48,7 +48,7 @@ Unless the task names a comparison, review all scoped uncommitted changes agains
 
 Start with fresh reviewers unless the user explicitly asks to continue an earlier review. When continuing, check which changes each reviewer covered. Apply Review's follow-up rules to prior findings and their fixes. Send any other unreviewed changes to fresh reviewers.
 
-Follow Review for the comparison, using the maintainability setting above. Include the validation evidence. Invoking this workflow authorizes verified corrections within the approved boundary. Complete the follow-up verification in Review before finishing.
+Follow Review for the comparison. {% if named["skip-maintainability"] is defined %}Skip `maintainability-reviewer`.{% else %}For fresh reviews, run `maintainability-reviewer` in parallel.{% endif %} Include the validation evidence. Invoking this workflow authorizes verified corrections within the approved boundary. Complete the follow-up verification in Review before finishing.
 
 ## 3. Finish
 

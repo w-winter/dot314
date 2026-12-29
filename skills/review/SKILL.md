@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Review
 
-Apply `../delegate/SKILL.md` (included in `build-flow` and `review-flow`). Standalone review is report-only unless the user authorizes corrections. Inside `build-flow`, apply verified corrections within the approved plan and route. Inside `review-flow`, apply them within the boundary that workflow establishes.
+Follow `../delegate/SKILL.md`. Review is report-only unless the user authorizes corrections. When authorized, keep verified fixes within the approved scope.
 
 ## Establish the scope
 
@@ -18,7 +18,7 @@ Require reviewers to report the conformance review blocked rather than substitut
 
 ## Review independently
 
-Launch `patch-reviewer` for correctness and security. Launch `maintainability-reviewer` **in parallel** when the `build-flow` or `review-flow` setting enables it or the user requests it in a standalone review. Use fresh `lineage-only` sessions with `interactive: false` for autonomous runs. Give both the same comparison. Require each reviewer to apply its full profile rubric, leave the patch untouched, and return the complete review in its final reply. Keep the initial reviews independent by withholding each reviewer's findings from the other.
+Launch `patch-reviewer` for correctness and security. Launch `maintainability-reviewer` **in parallel** when requested. Use fresh `lineage-only` sessions with `interactive: false` for autonomous runs. Give both the same comparison. Require each reviewer to apply its full profile rubric, leave the patch untouched, and return the complete review in its final reply. Keep the initial reviews independent by withholding each reviewer's findings from the other.
 
 Keep the patch unchanged until every requested review finishes and you have read each reply in full. If the patch changes during the initial review, have affected reviewers cover the changes before closing that pass.
 
