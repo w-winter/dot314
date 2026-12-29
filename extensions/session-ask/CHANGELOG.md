@@ -1,13 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.2] - 2026-12-29
+
+### Changed
+- The built-in `session_ask` prompt asks the analyst to use recorded model IDs to attribute recommendations in multi-model sessions, check summaries against original entries, and trace decisions through later corrections
+- Even with a custom prompt, `session_ask` asks the analyst to distinguish the person who pasted a conversation from the speakers named in it
+- `session_ask` tells the analyst how many turns it has and when to submit a partial answer with supporting evidence. It skips searches on the last turn and reports citation errors together so the analyst can correct them in one reply
+- If `session_ask` runs out of turns, the error distinguishes a missing submission from a rejected one and gives the last rejection reason. Failure details include turn and submission counts, plus the model and thinking level when available
+
+## [0.4.1] - 2026-12-27
 
 ### Added
 - `session_entries` includes the recorded `model` ID (without provider) on assistant entries in both structured pages and readable headers
 - `session_ask` includes the verified `model` ID on assistant citations in both formatted answers and `details.evidence`
-
-### Changed
-- Expanded the built-in `session_ask` analyst prompt used when no custom agent file is configured to cover recorded model attribution, quoted speakers in pasted transcripts, secondary compaction and branch summaries, and decision chronology. Updated the appended analyst instructions to distinguish pasted speaker labels as reported attributions
 
 ### Fixed
 - When `session_entries` cannot read requested entry IDs, the error lists every missing ID grouped by cause: on another branch (with that branch's last entry), outside the selected scope, or absent from the session

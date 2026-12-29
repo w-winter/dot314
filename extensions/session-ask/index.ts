@@ -367,6 +367,13 @@ type RunSessionAskParams = TranscriptSelection & {
     config: ExtensionConfig;
 };
 
+type AnalystProgress = {
+    selected?: { model: string; thinkingLevel: ThinkingLevel };
+    turns: number;
+    submissionAttempts: number;
+    lastValidationError: string | null;
+};
+
 async function runSessionAsk(params: RunSessionAskParams) {
     const started = performance.now();
     const controller = new AbortController();
@@ -375,12 +382,15 @@ async function runSessionAsk(params: RunSessionAskParams) {
         input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     };
+    const progress: AnalystProgress = { turns: 0, submissionAttempts: 0, lastValidationError: null };
     try {
-        const { text, details } = await investigate({ ...params, signal }, usage);
+        const { text, details } = await investigate({ ...params, signal }, usage, progress);
         return { text, details: { ...details, durationMs: performance.now() - started }, usage, isError: false };
     } catch (error) {
         const text = "Error: " + (error instanceof Error ? error.message : String(error));
-        return { text, details: { error: true, durationMs: performance.now() - started }, usage, isError: true };
+        const { selected, ...diagnostics } = progress;
+        const details = { error: true, ...selected, ...diagnostics, durationMs: performance.now() - started };
+        return { text, details, usage, isError: true };
     } finally {
         // A provider can still be waiting for the terminal tool result after its stream has ended.
         controller.abort();
@@ -406,7 +416,17 @@ function selectAnalyst(ctx: ExtensionContext, config: ExtensionConfig) {
     return { agent, model, selectedThinkingLevel };
 }
 
-async function investigate(params: RunSessionAskParams, usage: Usage) {
+function appendToolReplies(messages: Message[], replies: ToolResultMessage[], remaining: number) {
+    if (remaining === 2 || remaining === 1) {
+        const reminder = remaining === 2
+            ? "2 turns left. Submitting now leaves one turn for corrections."
+            : "1 turn left. Call `session_answer` alone now and report any gaps in `uncertainties`.";
+        replies[replies.length - 1].content.push({ type: "text", text: "\n\n[Session Ask: " + reminder + "]" });
+    }
+    messages.push(...replies);
+}
+
+async function investigate(params: RunSessionAskParams, usage: Usage, progress: AnalystProgress) {
     const { question, ctx, signal, config } = params;
     if (!question.trim()) throw new Error("Question is required");
     const investigationId = randomUUID();
@@ -417,6 +437,7 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
     const transcript = selectTranscript(manager, selection, signal);
     const entryCount = transcript.entriesFor().length;
     const { agent, model, selectedThinkingLevel } = selectAnalyst(ctx, config);
+    progress.selected = { model: `${model.provider}/${model.id}`, thinkingLevel: selectedThinkingLevel };
 
     const meta = {
         sessionPath,
@@ -425,15 +446,15 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
         scope: params.scope ?? "branch",
         leafId: params.atEntryId ?? params.leafId ?? manager.getLeafId(),
         entryCount,
-        model: `${model.provider}/${model.id}`,
-        thinkingLevel: selectedThinkingLevel,
+        ...progress.selected,
     };
 
     const codeTool = sessionCodeTool(config.toolResultMaxChars);
     const tools: Tool[] = [codeTool, answerTool];
+    const mixedSubmissionError = "Call session_answer alone after inspecting the evidence.";
 
     async function callTool(tc: ToolCall): Promise<string> {
-        if (tc.name === answerTool.name) throw new Error("Call session_answer alone after inspecting the evidence.");
+        if (tc.name === answerTool.name) throw new Error(mixedSubmissionError);
         if (tc.name !== codeTool.name) throw new Error("Unknown session tool: " + tc.name);
         if (!Check(codeTool.parameters, tc.arguments)) throw new Error("codemode requires JavaScript source in code");
         return runSessionCode(tc.arguments.code, transcript, config, signal);
@@ -460,17 +481,18 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
             type: "text",
             text: `## Question\n${question}\n\n## Session\n- File: ${sessionPath ?? "(in memory)"}\n- ID: ${sessionId}\n- Scope: ${meta.scope}\n- Entries: ${meta.entryCount}` +
                 (parentSession ? `\n- Parent: ${parentSession}` : "") +
-                (meta.scope === "all" && !params.leafId ? "" : `\n- Through entry: ${meta.leafId ?? "(empty)"}`),
+                (meta.scope === "all" && !params.leafId ? "" : `\n- Through entry: ${meta.leafId ?? "(empty)"}`) +
+                `\n- Turn limit: ${config.maxTurns}`,
         }],
         timestamp: Date.now(),
     };
 
     const messages: Message[] = [initialUserMessage];
 
-    let turns = 0;
-    while (turns < config.maxTurns) {
+    async function runTurn() {
         signal?.throwIfAborted();
-        turns += 1;
+        progress.turns += 1;
+        const remaining = config.maxTurns - progress.turns;
 
         const response = await ctx.modelRegistry.streamSimple(model, { systemPrompt, messages, tools }, {
             signal,
@@ -486,25 +508,39 @@ async function investigate(params: RunSessionAskParams, usage: Usage) {
         const toolCalls = response.content.filter((block) => block.type === "toolCall");
         if (toolCalls.length === 0) throw new Error("The analyst stopped without a verified session_answer.");
         messages.push(response);
-        if (toolCalls.length === 1 && toolCalls[0].name === answerTool.name) {
-            const checked = checkAnswer(toolCalls[0], transcript);
-            if ("error" in checked) {
-                messages.push({
-                    role: "toolResult", toolCallId: toolCalls[0].id, toolName: answerTool.name,
-                    content: [{ type: "text", text: checked.error }], isError: true, timestamp: Date.now(),
-                });
-                continue;
-            }
-            const heading = `## Session Ask\n\n**Question:** ${question}\n\n**Session:** ${sessionPath ?? sessionId} (${meta.scope})\n\n**Model:** ${meta.model} (thinking=${meta.thinkingLevel})`;
-            return {
-                text: heading + "\n\n" + formatAnswer(checked, meta.scope === "all"),
-                details: { ...meta, turns, ...checked },
-            };
+        const submissions = toolCalls.filter(call => call.name === answerTool.name);
+        progress.submissionAttempts += submissions.length;
+        let replies: ToolResultMessage[];
+        if (toolCalls.length === 1 && submissions.length === 1) {
+            const checked = checkAnswer(submissions[0], transcript);
+            if (!("error" in checked)) return checked;
+            progress.lastValidationError = checked.error;
+            replies = [{
+                role: "toolResult", toolCallId: submissions[0].id, toolName: answerTool.name,
+                content: [{ type: "text", text: checked.feedback }], isError: true, timestamp: Date.now(),
+            }];
+        } else {
+            if (submissions.length) progress.lastValidationError = mixedSubmissionError;
+            if (remaining === 0) return;
+            replies = await mapWithConcurrency(toolCalls, config.toolCallConcurrency, toolReply);
         }
-        messages.push(...await mapWithConcurrency(toolCalls, config.toolCallConcurrency, toolReply));
+        appendToolReplies(messages, replies, remaining);
     }
 
-    throw new Error("No verified answer after " + config.maxTurns + " analyst turns.");
+    while (progress.turns < config.maxTurns) {
+        const checked = await runTurn();
+        if (!checked) continue;
+        const heading = `## Session Ask\n\n**Question:** ${question}\n\n**Session:** ${sessionPath ?? sessionId} (${meta.scope})\n\n**Model:** ${meta.model} (thinking=${meta.thinkingLevel})`;
+        return {
+            text: heading + "\n\n" + formatAnswer(checked, meta.scope === "all"),
+            details: { ...meta, turns: progress.turns, ...checked },
+        };
+    }
+
+    const reason = progress.lastValidationError
+        ? `Rejected submissions: ${progress.submissionAttempts}. Last validation error: ${progress.lastValidationError}`
+        : "No session_answer submitted.";
+    throw new Error(`No verified answer. Analyst turn limit reached (${progress.turns}). ${reason}`);
 }
 
 const SESSION_ASK_CUSTOM_TYPE = "session_ask";

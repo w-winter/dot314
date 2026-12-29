@@ -1,6 +1,6 @@
 import type { ToolCall, Usage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { Check } from "typebox/value";
+import { Check, Errors } from "typebox/value";
 
 import type { Transcript } from "./retrieval.ts";
 import { roles, type RenderedEntry } from "./session-transcript.mts";
@@ -53,8 +53,10 @@ export const investigationInstructions = [
     "Check what a short reply refers to and look for later corrections. Separate proposals, approvals, implemented changes, and verified results. Label inferences and unresolved conflicts.",
     "Compaction and branch summaries are secondary accounts. Inspect the original entries by entryId, including any retained user IDs listed in a checkpoint, and never treat a generated description as a user quote.",
     "In all-branch results, use the hit's leafId with fromEntryId or entryIds to follow one branch. Keep decisions on different branches separate.",
-    "Once the evidence supports an answer, call session_answer. A search miss does not prove something never happened. Report gaps and any other needed session in uncertainties instead of repeating searches.",
-    "Finish only with session_answer. Supply exact quotes for each conclusion. Do not put citations or direct quotations in the answer or uncertainties.",
+    "Each reply uses one turn, whether you run several searches, submit session_answer, or correct a rejected answer. Submit as soon as the evidence supports an answer so you have time to correct citations.",
+    "A search miss does not prove something never happened. Instead of repeating searches, use uncertainties to explain gaps and name any other session you need.",
+    "Finish by calling session_answer alone. On your last turn, submit what the evidence supports, even if the answer is partial. If nothing supports an answer, leave it empty and explain the gap in uncertainties.",
+    "Supply exact quotes for each conclusion in evidence. Do not put citations or direct quotations in the answer or uncertainties.",
 ].join("\n");
 
 type Citation = {
@@ -68,37 +70,73 @@ type Citation = {
 
 type VerifiedAnswer = { answer: string; evidence: Citation[]; uncertainties: string[] };
 
-function unsupportedQuotation(text: string, evidence: readonly Citation[]): boolean {
+function unsupportedQuotations(text: string, evidence: readonly Citation[]): string[] {
     const passages = text.matchAll(/"[^"]+"|\u201c[^\u201d]+\u201d|(?<!\w)'[^']+'(?!\w)|\u2018[^\u2019]+\u2019/gu);
+    const unsupported: string[] = [];
     for (const [passage] of passages) {
-        if (!evidence.some(item => item.quote.includes(passage.slice(1, -1)))) return true;
+        if (!evidence.some(item => item.quote.includes(passage.slice(1, -1)))) unsupported.push(passage);
     }
-    return false;
+    return unsupported;
 }
 
-/** A validation error goes back to the analyst, never to the caller as a finding. */
-export function checkAnswer(call: ToolCall, transcript: Transcript): VerifiedAnswer | { error: string } {
+// Check each citation separately so a malformed one cannot hide errors in the others.
+const answerEnvelope = Type.Object({
+    ...answerTool.parameters.properties,
+    evidence: Type.Array(Type.Unknown()),
+}, { additionalProperties: false });
+const citationSchema = answerTool.parameters.properties.evidence.items;
+
+function checkCitations(evidence: readonly unknown[], transcript: Transcript) {
+    const errors: string[] = [];
+    const verified: Citation[] = [];
+    for (const [index, item] of evidence.entries()) {
+        const field = "evidence[" + index + "]";
+        if (!Check(citationSchema, item)) {
+            const issues = Errors(citationSchema, item)
+                .filter(issue => issue.keyword !== "boolean")
+                .map(issue => (issue.instancePath.slice(1) + " " + issue.message).trim());
+            errors.push(field + ": " + issues.join("; "));
+            continue;
+        }
+        const { entryId, role, quote, leafId } = item;
+        const matches = transcript.entriesFor(leafId).filter(entry => entry.id === entryId);
+        if (matches.length !== 1) {
+            errors.push(field + ".entryId: check the ID and branch. Use the leafId shown in search if ambiguous.");
+            continue;
+        }
+        const [entry] = matches;
+        const exactQuote = entry.quotes.some(text => text.includes(quote));
+        if (entry.role !== role) errors.push(field + ".role: the recorded role is " + entry.role + ".");
+        if (!exactQuote) errors.push(field + ".quote: copy an exact passage from one source block in this entry.");
+        if (entry.role === role && exactQuote) {
+            verified.push({ entryId, index: entry.index, role, ...(entry.model && { model: entry.model }), leafId: entry.leafId, quote });
+        }
+    }
+    return { verified, errors };
+}
+
+/** Keep rejected quotations in analyst feedback and out of the error shown to the caller. */
+export function checkAnswer(call: ToolCall, transcript: Transcript): VerifiedAnswer | { error: string; feedback: string } {
     const input = call.arguments;
-    if (!Check(answerTool.parameters, input)) return { error: "Supply answer, evidence with entryId, role and exact quote, and uncertainties." };
+    if (!Check(answerEnvelope, input)) {
+        const error = "Supply answer, evidence with entryId, role and exact quote, and uncertainties.";
+        return { error, feedback: error };
+    }
     const { answer, evidence, uncertainties } = input;
-    if ([answer, ...uncertainties].some(text => /\[#\d+\]|entryId=/.test(text))) {
-        return { error: "Put citations only in evidence. Remove inline entry labels." };
+    const { verified, errors } = checkCitations(evidence, transcript);
+    const prose = [answer, ...uncertainties];
+    if (prose.some(text => /\[#\d+\]|entryId=/.test(text))) {
+        errors.push("Put citations only in evidence. Remove inline entry labels.");
     }
     if (!evidence.length && (answer.trim() || !uncertainties.length)) {
-        return { error: "Supply supporting evidence or leave answer empty and state what is unknown in uncertainties." };
+        errors.push("Supply supporting evidence or leave answer empty and state what is unknown in uncertainties.");
     }
-    const verified: Citation[] = [];
-    for (const { entryId, role, quote, leafId } of evidence) {
-        const matches = transcript.entriesFor(leafId).filter(entry => entry.id === entryId);
-        if (matches.length !== 1) return { error: "Check the entry ID and branch for " + entryId + ". Use the leafId shown in search if ambiguous." };
-        const [entry] = matches;
-        if (entry.role !== role || !entry.quotes.some(text => text.includes(quote))) {
-            return { error: "Incorrect role or quote for " + entryId + ". Read the source and copy one exact passage." };
-        }
-        verified.push({ entryId, index: entry.index, role, ...(entry.model && { model: entry.model }), leafId: entry.leafId, quote });
-    }
-    if ([answer, ...uncertainties].some(text => unsupportedQuotation(text, verified))) {
-        return { error: "An inline quotation is missing from the evidence. Put the exact quote in evidence and paraphrase the conclusion." };
+    const unsupported = prose.flatMap(text => unsupportedQuotations(text, verified));
+    if (unsupported.length) errors.push("Unsupported inline quotations. Put exact quotes in evidence and paraphrase the conclusions.");
+    if (errors.length) {
+        const error = errors.join("\n");
+        const feedback = unsupported.length ? error + "\nUnsupported quotations: " + JSON.stringify(unsupported) : error;
+        return { error, feedback };
     }
     return { answer, evidence: verified, uncertainties };
 }

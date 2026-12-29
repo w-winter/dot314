@@ -157,6 +157,8 @@ The analyst treats compaction and branch summaries as secondary accounts. For ch
 
 The `session_ask` tool result reports the analyst's token usage and estimated cost in `usage`. On success, `details` includes the structured answer, verified evidence, uncertainties, model, turn count, and duration.
 
+On failure, `details.turns` counts model requests and `details.submissionAttempts` counts calls to `session_answer`. If the analyst ran out of turns, check `details.lastValidationError` for the most recent rejection. The value is `null` if Session Ask rejected no submissions. Once Session Ask selects a model, `details` also includes `model` and `thinkingLevel`.
+
 ## Configuration
 
 To customize the analyst, copy the [example prompt](https://github.com/w-winter/dot314/blob/main/examples/agents/session-ask-analyst.md) to `~/.pi/agent/agents/session-ask-analyst.md`. Session Ask reads this file directly. You can edit the prompt there and optionally set `model` and `thinking` in its frontmatter.
@@ -168,4 +170,5 @@ For other settings, copy `config.json.example` to `config.json` beside `extensio
 - `agentName` (default `session-ask-analyst`) or `agentPath`: loads a prompt file from `~/.pi/agent/agents/<agentName>.md` (or the given path, absolute or relative to `~/.pi/agent/agents/`). Frontmatter accepts `model` (`provider/id` or `provider:id`, e.g. `openai-codex/gpt-5.4-mini`) and `thinking` (or `thinking level`, e.g. `medium`, `high`, `max`). If the file is missing or unreadable, Session Ask falls back to a built-in prompt.
 - `toolResultMaxChars` (default `45000`): caps `session_intent` and `session_entries` pages and analyst tool results.
 - `maxSearchResults` (default `40`) and `maxReadEntries` (default `80`): maximum entries per search page and per scan page, respectively, for both the main agent and analyst.
-- `maxTurns` (default `18`) and `toolCallConcurrency` (default `6`): limits on analyst turns and concurrent tool calls within a turn.
+- `maxTurns` (default `18`): each model request counts as one turn, including submissions and corrections. Session Ask states the limit up front and reminds the analyst before each of the last two turns. On the final turn, Session Ask skips searches and accepts only a standalone `session_answer` call.
+- `toolCallConcurrency` (default `6`): maximum number of tool calls that can run at once within a turn.

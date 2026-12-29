@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { discoverAndLoadExtensions, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const opening = { entryId: "ba5eba11", role: "user", quote: "Wait for foo." };
@@ -352,6 +353,71 @@ test("rejects citations to another branch, incorrect roles, invented text and un
     assert.equal(result.details.evidence[0].quote, "Wait for foo.");
 });
 
+test("the analyst can correct all citation and quotation errors in one submission", async t => {
+    let feedback;
+    const result = await analyst(t, messages => {
+        if (messages.length === 1) {
+            return answer('They said "go ahead" [#2].', [
+                { ...opening, role: "assistant" },
+                { ...opening, quote: "Not there." },
+                { ...opening, entryId: "missing" },
+                { ...opening, quote: "" },
+            ], ['What did "tomorrow" mean?']);
+        }
+        feedback = messages.at(-1).content[0].text;
+        return answer("Wait.", [opening]);
+    });
+    assert.equal(result.isError, false, result.content[0].text);
+    assert.equal(result.details.turns, 2);
+    assert.match(feedback, /evidence\[0\].*role.*user/i);
+    assert.match(feedback, /evidence\[1\].*quote/i);
+    assert.match(feedback, /evidence\[2\].*entryId/i);
+    assert.match(feedback, /evidence\[3\].*quote/i);
+    assert.match(feedback, /inline.*(label|citation)/i);
+    assert.match(feedback, /go ahead/);
+    assert.match(feedback, /tomorrow/);
+    assert.doesNotMatch(result.content[0].text, /go ahead|tomorrow/);
+});
+
+test("the analyst sees the turn budget and the final search never runs", async t => {
+    const sandbox = t.mock.method(CodemodeSandbox.prototype, "execute");
+    const requests = [];
+    const result = await analyst(t, messages => {
+        requests.push(messages.at(-1));
+        return script('text("record")');
+    });
+    assert.equal(result.isError, true);
+    assert.equal(sandbox.mock.callCount(), requests.length - 1);
+    assert.equal(result.details.turns, requests.length);
+    assert.equal(result.details.model, "test/analyst");
+    assert.equal(result.details.submissionAttempts, 0);
+    assert.equal(result.details.lastValidationError, null);
+    assert.match(result.content[0].text, /no session_answer|without.*session_answer/i);
+    assert.match(requests[0].content[0].text, new RegExp("turn limit: " + requests.length, "i"));
+    assert.match(requests.at(-2).content[1].text, /2 turns.*correct/i);
+    assert.equal(requests.at(-1).content[0].text, "record");
+    assert.match(requests.at(-1).content[1].text, /1 turn.*session_answer/i);
+});
+
+test("exhaustion reports rejected submissions and the last error without returning unverified text", async t => {
+    let attempts = 0;
+    let finalReminder;
+    const result = await analyst(t, messages => {
+        if (messages.length > 1) finalReminder = messages.at(-1).content[1]?.text;
+        attempts++;
+        if (attempts === 1) return answer("Wait.", [{ ...opening, role: "assistant" }]);
+        return answer('They said "invented text".', [{ ...opening, quote: "bad quote" }]);
+    });
+    assert.equal(result.isError, true);
+    assert.match(finalReminder, /1 turn.*session_answer/i);
+    assert.equal(result.details.submissionAttempts, attempts);
+    assert.equal(result.details.turns, attempts);
+    assert.match(result.details.lastValidationError, /evidence\[0\].*quote/i);
+    assert.doesNotMatch(result.details.lastValidationError, /role/i);
+    assert.match(result.content[0].text, /rejected/i);
+    assert.doesNotMatch(JSON.stringify(result), /invented text|bad quote/);
+});
+
 test("reports a gap explicitly and never accepts an unstructured answer as evidence", async t => {
     const missing = await analyst(t, () => answer("", [], ["No approval appears in the selected branch."]));
     assert.deepEqual(missing.details.evidence, []);
@@ -362,9 +428,16 @@ test("reports a gap explicitly and never accepts an unstructured answer as evide
 });
 
 test("an analyst provider failure is reported instead of returning an empty answer", async (t) => {
-    const result = await analyst(t, () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "Analyst unavailable" }));
+    let thinkingLevel;
+    const result = await analyst(t, (_messages, options) => {
+        thinkingLevel = options.reasoning ?? "off";
+        return fauxAssistantMessage([], { stopReason: "error", errorMessage: "Analyst unavailable" });
+    });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /Analyst unavailable/);
+    assert.equal(result.details.thinkingLevel, thinkingLevel);
+    assert.equal(result.details.model, "test/analyst");
+    assert.equal(result.details.turns, 1);
 });
 
 test("a Codex CLI log is rejected before asking the analyst", async (t) => {
@@ -378,6 +451,7 @@ test("a cancelled question never reaches the analyst", async (t) => {
     const result = await analyst(t, () => assert.fail("unexpected model request"), { signal });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /Question cancelled/);
+    assert.equal(result.details.turns, 0);
 });
 
 test("cancelling during a script stops the investigation before the next request", async (t) => {
@@ -389,4 +463,6 @@ test("cancelling during a script stops the investigation before the next request
     }, { signal: controller.signal });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /Script cancelled/);
+    assert.equal(result.details.turns, 1);
+    assert.equal(result.details.submissionAttempts, 0);
 });
