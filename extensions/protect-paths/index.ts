@@ -403,15 +403,20 @@ function extractProtectedDirRefsFromUnparsedCommand(command: string): Set<string
     return refs;
 }
 
-function extractProtectedDirRefsFromCommand(command: string): Set<string> {
+function extractProtectedDirRefsFromCommand(command: string, cwd: string): Set<string> {
     const analysis = analyzeBashScript(command);
-    if (analysis.parseError) return extractProtectedDirRefsFromUnparsedCommand(command);
+    if (analysis.parseError) {
+        const refs = extractProtectedDirRefsFromUnparsedCommand(command);
+        appendProtectedPathReference(refs, cwd, false);
+        return refs;
+    }
 
     const refs = new Set<string>();
     for (const invocation of analysis.invocations) {
         // Read-only commands may reference node_modules anywhere, including as filter patterns
         const allowNodeModules = invocationReadsPathsOnly(invocation);
 
+        appendProtectedPathReference(refs, cwd, allowNodeModules && invocation.redirections.length === 0);
         appendProtectedPathReference(refs, invocation.commandNameRaw, false);
         appendProtectedPathReference(refs, invocation.effectiveCommandNameRaw, false);
         for (const arg of invocation.effectiveArgs) {
@@ -597,7 +602,7 @@ export default function (pi: ExtensionAPI) {
         maybeWarnAstUnavailable(ctx);
 
         const command = String(event.input.command ?? "");
-        const refs = extractProtectedDirRefsFromCommand(command);
+        const refs = extractProtectedDirRefsFromCommand(command, ctx.cwd);
 
         for (const ref of refs) {
             if (isProtectedDirectory(ref, false)) {

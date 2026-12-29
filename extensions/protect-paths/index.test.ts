@@ -10,6 +10,7 @@ type ToolCallResult = { block: true; reason?: string } | undefined;
 type ToolCallHandler = (
     event: { toolName: string; input: Record<string, unknown> },
     context: {
+        cwd: string;
         hasUI: boolean;
         ui: {
             notify: (message: string, level: string) => void;
@@ -37,6 +38,7 @@ function createToolRunner(
     return async (toolName, input) => {
         const event = { toolName, input };
         const context = {
+            cwd: process.cwd(),
             hasUI: false,
             ui: {
                 notify: () => undefined,
