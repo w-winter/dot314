@@ -48,7 +48,7 @@ For a report-only review, report the outcome below and stop. When you have autho
 
 ## Verify corrections
 
-Fix verified in-scope blockers and required maintainability issues directly or through the responsible `implementer`. Reproduce bugs before fixing them and establish behavior checks before restructuring. Rerun affected validation and inspect the combined diff.
+Fix verified in-scope blockers and required maintainability issues directly or through the responsible `implementer`. If the reviewed patch is staged, record its tree with `git write-tree` before editing or unstaging so follow-up reviewers can diff against the last reviewed snapshot. Reproduce bugs before fixing them and establish behavior checks before restructuring. Rerun affected validation and inspect the combined diff.
 
 Verify maintainability fixes yourself. Give `maintainability-reviewer` one substantive pass and never resume it to verify edits.
 
