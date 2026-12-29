@@ -258,6 +258,13 @@ export function getSnippetPreview(snippet: Snippet): string {
 
 export function truncatePreview(value: string, width: number): string {
 	if (value.length <= width) return value;
-	if (width <= 1) return value.slice(0, width);
-	return `${value.slice(0, width - 1)}…`;
+	if (width <= 1) return sliceBeforeSurrogate(value, width);
+	return `${sliceBeforeSurrogate(value, width - 1)}…`;
+}
+
+/** Slice by UTF-16 units without leaving half of a surrogate pair at the end */
+function sliceBeforeSurrogate(value: string, end: number): string {
+	const code = value.charCodeAt(end - 1);
+	const splitsPair = code >= 0xd800 && code <= 0xdbff;
+	return value.slice(0, splitsPair ? end - 1 : end);
 }
