@@ -159,7 +159,9 @@ The `session_ask` tool result reports the analyst's token usage and estimated co
 
 ## Configuration
 
-To customize the extension, copy `config.json.example` to `config.json` beside `extensions/session-ask/index.ts` in the installed package:
+To customize the analyst, copy the [example prompt](https://github.com/w-winter/dot314/blob/main/examples/agents/session-ask-analyst.md) to `~/.pi/agent/agents/session-ask-analyst.md`. Session Ask reads this file directly. You can edit the prompt and its model settings there.
+
+For other settings, copy `config.json.example` to `config.json` beside `extensions/session-ask/index.ts` in the installed package:
 
 - `injectForkHintSystemPrompt` (default `true`): controls the [hint about the parent session](#history-after-compaction-or-a-fork).
 - `sessionAskModels` and `thinkingLevel` (default `medium`): Session Ask checks `sessionAskModels` in order, then the agent file's `model`, and selects the first registered model with configured authentication (or the current session model if none qualifies). For reasoning effort, it uses `thinkingLevel` on the selected `sessionAskModels` entry, then `thinking` in the agent file, then `thinkingLevel` in `config.json`. Pi handles authentication and sends each request through its model registry.

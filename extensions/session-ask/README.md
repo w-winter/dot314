@@ -133,6 +133,8 @@ The `session_ask` tool result reports the analyst's token usage and estimated co
 
 ## Configuration
 
+To customize the analyst, copy the [example prompt](../../examples/agents/session-ask-analyst.md) to `~/.pi/agent/agents/session-ask-analyst.md`. Session Ask reads this file directly. You can edit the prompt and its model settings there.
+
 Create `config.json` next to `index.ts` (see `config.json.example`):
 
 - `injectForkHintSystemPrompt` (default `true`): controls the [hint about the parent session](#history-after-compaction-or-a-fork).

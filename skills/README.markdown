@@ -42,7 +42,9 @@ See [Skills and scripts](../README.md#skills-and-scripts) for how to enable thes
 
 `delegate`, `plan`, `orchestrate`, `review`, and `build-flow` work together with [Pi Interactive Subagents](https://github.com/w-winter/pi-interactive-subagents), [Session Ask](../extensions/session-ask/), [Skill Templates](../extensions/skill-templates/), and [Interview](https://www.npmjs.com/package/pi-interview).
 
-For the full workflow, copy the [six example agent definitions](../examples/agents/) into your project's `.pi/agents/` or your global `~/.pi/agent/agents/`. If you already have roles with those names, check that they use `session-mode: lineage-only` and have access to repository tools.
+For the full workflow, copy `explorer.md`, `planner.md`, `plan-critic.md`, `implementer.md`, `patch-reviewer.md`, and `maintainability-reviewer.md` from [examples/agents/](../examples/agents/) into your project's `.pi/agents/` or your global `~/.pi/agent/agents/`. If you already have roles with those names, check that they use `session-mode: lineage-only` and have access to repository tools.
+
+The [Codex session investigator](../examples/agents/codex-session-investigator.md) and [Session Ask analyst](../examples/agents/session-ask-analyst.md) are optional prompts for transcript queries.
 
 Run `delegate`, `plan`, `orchestrate`, or `review` on its own, or use `build-flow` to combine them with Skill Templates. Put `--` between any options and the task text, even when you pass no options.
 

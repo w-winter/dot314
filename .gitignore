@@ -22,6 +22,7 @@ tasks.sqlite-shm
 tasks.sqlite-wal
 
 # Local settings (contain paths, preferences)
+/agents/
 settings.json
 extensions/tools/tools.json
 extensions/assistant-provenance/config.json

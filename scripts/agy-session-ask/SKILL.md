@@ -36,7 +36,7 @@ Useful options for `ask`:
 
 - `--no-ancestors` limits an Antigravity query to the target file without stitching parent sessions.
 - `--path /path/to/transcript_full.jsonl` targets any explicit Antigravity transcript file (`~/` supported).
-- `--model <provider/id>` and `--thinking <level>` override the default analyst model from `extensions/session-ask/config.json` and `agents/session-ask-analyst.md`.
+- `--model <provider/id>` and `--thinking <level>` override the model and thinking level from the [analyst configuration](./README.md#configuration-and-behavior).
 
 ### Pi sessions
 

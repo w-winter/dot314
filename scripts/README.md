@@ -14,7 +14,7 @@
 
 - ● [`agy-session-ask/`](agy-session-ask/) ([README](./agy-session-ask/README.md))
   - Command-line companion to [`session-ask`](../extensions/session-ask/README.md) for Antigravity CLI transcripts, providing `lineage` (stitched parent-fork chains) and `ask` (focused answers with `[step N]` citations)
-  - Reuses `agy-grounded-compaction`'s rewind pruning and lineage resolver alongside `extensions/session-ask/config.json` and `agents/session-ask-analyst.md` (with `--model` and `--thinking` overrides)
+  - Reuses `agy-grounded-compaction`'s rewind pruning and lineage resolver. See [configuration](agy-session-ask/README.md#configuration-and-behavior) to use the [example analyst prompt](../examples/agents/session-ask-analyst.md) or override the model and thinking level.
   - Sends rendered transcripts up to 32,000 characters inline to `pi -p --no-tools`, and queries larger transcripts read-only through `pi -p --tools read,grep` in a temporary directory
 
 - ● [`pi-package-prepack.mjs`](pi-package-prepack.mjs)
@@ -42,4 +42,5 @@
 
 - ● [`session-view/`](session-view/)
   - Multi-format session log viewer (`session-view`) dispatching to dedicated extractors for Pi, Claude Code, Codex, Antigravity (`agy`), and RepoPrompt `AgentSession-*.json` files
+  - To investigate Codex transcripts with [Pi Interactive Subagents](https://github.com/w-winter/pi-interactive-subagents), copy [codex-session-investigator.md](../examples/agents/codex-session-investigator.md) into `~/.pi/agent/agents/`. Adjust the model and the path to `session-view` in your copy to match your setup.
   - Renders prose-only by default and supports `--include-tool-calls`, `--include-tool-results`, `--latest`, `--path`, and UUID prefix resolution

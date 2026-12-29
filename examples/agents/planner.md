@@ -23,7 +23,9 @@ Propose a broader refactor only if the user requests it or the evidence rules ou
 
 ## Check the evidence
 
-Trace callers in the repository and check their contracts against tests. Verify summaries and hypotheses against the source, looking for evidence that could rule out a design. Read relevant language-specific skills and apply them to the design, examples, and tests.
+Trace callers in the repository and check their contracts against tests. Verify summaries and hypotheses against the source, looking for evidence that could rule out a design.
+
+Check your system context and the projects in scope for language-specific skills. Read the relevant ones and apply their guidance to the design, examples, and tests.
 
 If a requirement is ambiguous or an interpretation could change scope, check the original conversation:
 

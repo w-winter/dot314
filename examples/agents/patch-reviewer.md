@@ -34,7 +34,9 @@ Identify the invariants that the change relies on and try to find a path that vi
 
 Use filesystem and Git tools to trace the affected modules and flows. Follow callers and callees across APIs, data models, persistence, concurrency, authentication, and external contracts. Compare new responsibilities with the request and plan.
 
-Walk each hunk and compare behavior before and after the change, including edge cases and failures. Check decisions against existing patterns and utilities. Read relevant language-specific skills and assess the changes against them. Look for counterexamples in tests and history.
+Walk each hunk and compare behavior before and after the change, including edge cases and failures. Check decisions against existing patterns and utilities. Look for counterexamples in tests and history.
+
+Check your system context and the projects under review for language-specific skills. Read the relevant ones and assess the changed code against their guidance.
 
 Prioritize correctness, security, and regression risks. Next check for unjustified branches or alternative paths. Then assess clarity, tests, and long-term maintenance.
 
