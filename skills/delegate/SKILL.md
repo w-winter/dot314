@@ -47,7 +47,6 @@ Use Pi's Session Ask tools to cite original sources directly:
 
 - **Conversational approvals.** Use `session_intent` to locate user messages and `session_entries` to read exact entries and expand shortened text. Check the actual proposal behind any approval, using `precedingAssistantEntryId` as a lead. Cite both entries and record only the parts that the user accepted.
 - **Interview decisions.** Use `interview` with `async: false` for decisions. In `session_entries`, filter by `tool: "interview"` and match the question to its `toolResult` by call ID. Record both entry IDs, the completion status, and the submitted answers. A completed submission counts even if the user kept a recommended option. A preselection alone, an unanswered question, a partial response, a cancellation, or a timeout grants no approval.
-- **Parent lineage.** Keep entry IDs beside the quotes. Children can find the parent via `session_lineage` and read it using the parent `sessionPath` and delegation `atEntryId`. For other sessions, supply the source path and branch cutoff too.
 
 Keep credentials and other secrets out of plans and handoffs.
 
@@ -55,7 +54,14 @@ Keep credentials and other secrets out of plans and handoffs.
 
 Dispatch children via `subagent` using a tool-capable `lineage-only` role and the target `cwd`. Leave `fork` disabled unless the user explicitly asks for a full-context fork. For autonomous runs, pass `autoExit: true` and `interactive: false`. Check role availability with `subagents_list`. Use the unsuffixed role name unless the user requests a model-specific variant.
 
-Write each brief as if the recipient had no prior conversation: define local shorthand, lock the operation mode (`explore`, `plan`, `critique`, `implement`, or `review`), include verbatim user quotes and entry IDs, state writable and read-only roots, give absolute paths for relevant files, separate settled decisions from open questions, and state the stopping condition.
+Write each brief as if the recipient had no prior conversation: define local shorthand, lock the operation mode (`explore`, `plan`, `critique`, `implement`, or `review`), state writable and read-only roots, give absolute paths for relevant files, separate settled decisions from open questions, and state the stopping condition.
+
+Share the original request and the decisions and corrections that govern the assignment. Include both sides of each approval, such as the proposal and reply or the interview question and submitted answer.
+
+- **Active branch.** Pass the selected message IDs in `parentEntryIds` on `subagent` and `subagent_resume`. Pi Interactive Subagents quotes the messages in order with your `sessionPath` and current `atEntryId`. Children can use both values with `session_intent` and `session_entries` to check omitted turns. For a full fork, quote the triggering request in `task` instead.
+- **Other branches or sessions.** Quote the relevant passages verbatim in the brief. Cite each message's `entryId`, its source `sessionPath`, and the branch cutoff `atEntryId` through which you checked for corrections.
+
+Check each message in full before attaching it. Pi Interactive Subagents quotes the whole message, including tool calls and arguments. It omits images and thinking, and shows skill invocations as `/skill:name` with their arguments. If an active-branch message contains secrets, quote and cite only the safe excerpt instead of attaching the message.
 
 Ask each child to put its complete result in its final reply. When planning, save the authoritative plan yourself. Only request a separate document if the user asks for one.
 
@@ -75,4 +81,4 @@ Only look up a child's reply if it's missing from context:
 
 If you get `nextOffset`, continue by `entryId` with that `offset` and the same session and cutoff.
 
-Use `subagent_resume` for focused follow-ups. Before resuming, obtain your current `atEntryId` via `session_intent` or `session_entries` and pass it alongside any user corrections that arrived after delegation, because the original delegation cutoff predates later turns.
+Use `subagent_resume` for focused follow-ups. Put the new assignment in `message` and share any user instructions or corrections since the last handoff. The original delegation cutoff stays fixed on resume. If the child needs later parent turns and you aren't attaching messages, get your current `atEntryId` from `session_intent` or `session_entries` and include it in `message`.

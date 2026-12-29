@@ -12,7 +12,7 @@ Apply `../delegate/SKILL.md` (included in `build-flow`). Standalone review is re
 
 For each reviewed root, confirm the worktree and exact Git comparison. Resolve commits and inspect the changed-file inventory, including deletions. Distinguish staged content from the working tree, and include untracked files for all-uncommitted reviews. Separate unrelated changes and reference material from the requested patch. Ask if the baseline or scope is ambiguous.
 
-Give reviewers the original request and decisions with entry IDs, absolute paths to governing documents, the exact comparison, relevant external evidence, prior findings and their resolutions, and validation results with their limits. Ask them to inspect the diff and source directly, check the patch against both the original request and the approved plan, and challenge the plan's technical assumptions.
+Give reviewers absolute paths to governing documents, the exact comparison, relevant external evidence, prior findings and their resolutions, and validation results with their limits. Ask them to inspect the diff and source directly, check the patch against both the original request and the approved plan, and challenge the plan's technical assumptions.
 
 Require reviewers to report the conformance review blocked rather than substituting a generic pass if a named plan or specification cannot be read, and to state what they could verify and what remains open for any other missing evidence. Do not treat partial findings as a clean verdict.
 
@@ -22,7 +22,7 @@ Launch `patch-reviewer` for correctness and security. Launch `maintainability-re
 
 Keep the patch unchanged until every requested review finishes and you have read each reply in full. If the patch changes during the initial review, have affected reviewers cover the changes before closing that pass.
 
-For each follow-up, use `subagent_resume` with the original reviewer's session. Include the updated parent `atEntryId` and any later user instructions.
+For each follow-up, use `subagent_resume` with the original reviewer's session. Make sure the reviewer receives the current parent cutoff even when there are no new user instructions.
 
 ## Recover incomplete reviews
 
