@@ -41,7 +41,7 @@ The upstream source is [Graffioh/pi-screenshots-picker](https://github.com/Graff
 4. Type your message in the prompt
 5. Press `Enter` to send - staged images attach automatically and appear as inline previews in chat
 
-Staged images also attach to steering and follow-up messages managed by `pi-queue-steer`.
+With `pi-queue-steer`, staged screenshots attach to the steering or follow-up message you queue. The previews appear below that message when Pi delivers it.
 
 ## Orca
 

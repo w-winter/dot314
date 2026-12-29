@@ -71,732 +71,74 @@
  *   See README for details.
  */
 
-import { execSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { unlinkSync } from "node:fs";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Image, Key, deleteKittyImage, getCapabilities, matchesKey, visibleWidth } from "@earendil-works/pi-tui";
 import {
-	Container,
-	Image,
-	Key,
-	Spacer,
-	Text,
-	deleteKittyImage,
-	getCapabilities,
-	getCellDimensions,
-	getImageDimensions as getTerminalImageDimensions,
-	matchesKey,
-	visibleWidth,
-} from "@earendil-works/pi-tui";
-import { globSync } from "glob";
-import { Type } from "typebox";
-import { Check } from "typebox/value";
-
-interface ScreenshotInfo {
-	path: string;
-	name: string;
-	mtime: Date;
-	size: number;
-}
-
-interface SourceTab {
-	label: string;
-	pattern: string;
-	screenshots: ScreenshotInfo[];
-}
-
-interface Config {
-	sources?: string[];
-}
-
-interface PiImageSettings {
-	showImages: boolean;
-	autoResizeImages: boolean;
-}
-
-const SCREENSHOT_PATTERNS = [
-	// macOS patterns
-	/^Screenshot\s/i, // English: "Screenshot 2024-01-30..."
-	/^Capture\s/i, // French: "Capture d'ecran..."
-	/^Scherm/i, // Dutch: "Schermafbeelding..."
-	/^Bildschirmfoto/i, // German
-	/^Captura\s/i, // Spanish
-	/^Istantanea/i, // Italian
-	// Linux patterns (various screenshot tools)
-	/^screenshot/i, // Generic
-	/^\d{4}-\d{2}-\d{2}[_-]\d{2}[_-]\d{2}/i, // GNOME: "2024-01-30_12-30-45.png"
-	/^flameshot/i, // Flameshot
-	/^spectacle/i, // KDE Spectacle
-	/^scrot/i, // Scrot
-	/^maim/i, // Maim
-	/^grim/i, // Grim (Wayland)
-];
-
-const QUEUE_STEER_ATTACHMENTS_EVENT = "pi-queue-steer:attachments:v1";
-const QueueSteerAttachmentsEventSchema = Type.Object({
-	version: Type.Literal(1),
-	attach: Type.Function([Type.Array(Type.Unknown())], Type.Void()),
-});
-
-/**
- * Detect the platform.
- */
-const isMacOS = process.platform === "darwin";
-const isLinux = process.platform === "linux";
-
-/**
- * Expand ~ to home directory.
- */
-function expandPath(path: string): string {
-	if (path.startsWith("~/")) {
-		return join(homedir(), path.slice(2));
-	}
-	return path;
-}
-
-/**
- * Check if a pattern contains glob characters.
- */
-function isGlobPattern(pattern: string): boolean {
-	return /[*?[\]{}!]/.test(pattern);
-}
-
-/**
- * Get the default screenshot directory based on platform.
- */
-function getDefaultScreenshotDir(): string {
-	if (isMacOS) {
-		// Try to read macOS screenshot preferences
-		try {
-			const result = execSync("defaults read com.apple.screencapture location 2>/dev/null", {
-				encoding: "utf-8",
-			}).trim();
-			if (result && existsSync(result)) {
-				return result;
-			}
-		} catch {
-			// Ignore errors, use fallback
-		}
-		return join(homedir(), "Desktop");
-	}
-
-	if (isLinux) {
-		// Common Linux screenshot directories
-		const linuxDirs = [
-			join(homedir(), "Pictures", "Screenshots"),
-			join(homedir(), "Pictures"),
-			join(homedir(), "Screenshots"),
-			join(homedir(), "Desktop"),
-		];
-		for (const dir of linuxDirs) {
-			if (existsSync(dir)) {
-				return dir;
-			}
-		}
-	}
-
-	// Fallback for any platform
-	return join(homedir(), "Desktop");
-}
-
-/**
- * Open a file with the default system viewer.
- */
-function openFile(path: string): void {
-	try {
-		if (isMacOS) {
-			execSync(`open "${path}"`);
-		} else if (isLinux) {
-			execSync(`xdg-open "${path}" &`);
-		}
-	} catch {
-		// Ignore errors
-	}
-}
-
-/**
- * Load extension config from settings.json.
- */
-function readSettings(): Record<string, unknown> {
-	const settingsPath = join(homedir(), ".pi", "agent", "settings.json");
-	if (!existsSync(settingsPath)) {
-		return {};
-	}
-
-	try {
-		return JSON.parse(readFileSync(settingsPath, "utf-8"));
-	} catch {
-		return {};
-	}
-}
-
-function loadConfig(): Config {
-	const settings = readSettings();
-	const screenshotsConfig = settings["pi-screenshots"];
-	return screenshotsConfig && typeof screenshotsConfig === "object" ? (screenshotsConfig as Config) : {};
-}
-
-function loadPiImageSettings(): PiImageSettings {
-	const settings = readSettings();
-	const terminal = settings.terminal;
-	const images = settings.images;
-
-	return {
-		showImages: terminal && typeof terminal === "object" && "showImages" in terminal
-			? (terminal.showImages as boolean)
-			: true,
-		autoResizeImages: images && typeof images === "object" && "autoResize" in images
-			? (images.autoResize as boolean)
-			: true,
-	};
-}
-
-/**
- * Check if a filename looks like a screenshot.
- */
-function isScreenshotName(name: string): boolean {
-	return SCREENSHOT_PATTERNS.some((pattern) => pattern.test(name));
-}
-
-/**
- * Get screenshots from a plain directory (with screenshot name filtering).
- */
-function getScreenshotsFromDirectory(directory: string): ScreenshotInfo[] {
-	if (!existsSync(directory)) {
-		return [];
-	}
-
-	const files = readdirSync(directory)
-		.filter((name) => {
-			// Must be PNG (screenshots are PNG by default)
-			if (!name.toLowerCase().endsWith(".png")) return false;
-			// Must match screenshot naming pattern
-			return isScreenshotName(name);
-		})
-		.map((name) => {
-			const path = join(directory, name);
-			try {
-				const stats = statSync(path);
-				return {
-					path,
-					name,
-					mtime: stats.mtime,
-					size: stats.size,
-				};
-			} catch {
-				return null;
-			}
-		})
-		.filter((f): f is ScreenshotInfo => f !== null);
-
-	return files;
-}
-
-/**
- * Get screenshots from a glob pattern (no name filtering - pattern defines what to match).
- */
-function getScreenshotsFromGlob(pattern: string): ScreenshotInfo[] {
-	try {
-		const expandedPattern = expandPath(pattern);
-		const files = globSync(expandedPattern, { nodir: true });
-
-		return files
-			.filter((path) => {
-				// Only include image files
-				const ext = path.toLowerCase();
-				return ext.endsWith(".png") || ext.endsWith(".jpg") || ext.endsWith(".jpeg") || ext.endsWith(".webp");
-			})
-			.map((path) => {
-				try {
-					const stats = statSync(path);
-					return {
-						path: resolve(path),
-						name: basename(path),
-						mtime: stats.mtime,
-						size: stats.size,
-					};
-				} catch {
-					return null;
-				}
-			})
-			.filter((f): f is ScreenshotInfo => f !== null);
-	} catch {
-		return [];
-	}
-}
-
-/**
- * Get screenshots from a source (handles both directories and glob patterns).
- */
-function getScreenshotsFromSource(source: string): ScreenshotInfo[] {
-	const expanded = expandPath(source);
-
-	if (isGlobPattern(expanded)) {
-		return getScreenshotsFromGlob(expanded);
-	}
-
-	// Plain directory - use screenshot name filtering
-	return getScreenshotsFromDirectory(expanded);
-}
-
-/**
- * Create a short label from a source pattern.
- */
-function createSourceLabel(source: string): string {
-	const expanded = expandPath(source);
-
-	if (isGlobPattern(expanded)) {
-		// For globs, use the directory part + pattern hint
-		const dir = dirname(expanded.split("*")[0]);
-		const dirName = basename(dir) || dir;
-		return dirName.slice(0, 15);
-	}
-
-	// For directories, use the last component
-	return basename(expanded).slice(0, 15);
-}
-
-/**
- * Format relative time (e.g., "2 minutes ago").
- */
-function formatRelativeTime(date: Date): string {
-	const now = Date.now();
-	const diff = now - date.getTime();
-
-	const seconds = Math.floor(diff / 1000);
-	const minutes = Math.floor(seconds / 60);
-	const hours = Math.floor(minutes / 60);
-	const days = Math.floor(hours / 24);
-
-	if (days > 0) return days === 1 ? "yesterday" : `${days} days ago`;
-	if (hours > 0) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
-	if (minutes > 0) return minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
-	return "just now";
-}
-
-/**
- * Format file size.
- */
-function formatSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/**
- * Load image as base64.
- */
-function loadImageBase64(path: string): { data: string; mimeType: string } {
-	const buffer = readFileSync(path);
-	const ext = path.toLowerCase();
-	let mimeType = "image/png";
-	if (ext.endsWith(".jpg") || ext.endsWith(".jpeg")) mimeType = "image/jpeg";
-	else if (ext.endsWith(".webp")) mimeType = "image/webp";
-
-	return {
-		data: buffer.toString("base64"),
-		mimeType,
-	};
-}
-
-async function loadImageBase64Async(path: string): Promise<{ data: string; mimeType: string }> {
-	const buffer = await readFile(path);
-	const ext = path.toLowerCase();
-	let mimeType = "image/png";
-	if (ext.endsWith(".jpg") || ext.endsWith(".jpeg")) mimeType = "image/jpeg";
-	else if (ext.endsWith(".webp")) mimeType = "image/webp";
-
-	return {
-		data: buffer.toString("base64"),
-		mimeType,
-	};
-}
-
-interface SentScreenshotPreviewDetails {
-	paths?: string[];
-	totalCount?: number;
-}
-
-const SENT_PREVIEW_CUSTOM_TYPE = "screenshots-sent";
-const SENT_PREVIEW_CACHE_LIMIT = 12;
-const SENT_PREVIEW_MAX_VISIBLE_COLLAPSED = 2;
-const SENT_PREVIEW_MAX_VISIBLE_EXPANDED = 6;
-const SENT_PREVIEW_WIDTH_COLLAPSED = 60;
-const SENT_PREVIEW_WIDTH_EXPANDED = 60;
-const sentPreviewImageCache = new Map<string, { data: string; mimeType: string } | null>();
-const require = createRequire(import.meta.url);
-let nativeResizeImagePromise: Promise<
-	| ((img: ImageContent) => Promise<{ data: string; mimeType: string } | null>)
-	| null
-> | null = null;
-
-function getCachedSentPreviewImage(path: string): { data: string; mimeType: string } | null {
-	if (!sentPreviewImageCache.has(path)) {
-		return null;
-	}
-
-	const cached = sentPreviewImageCache.get(path) || null;
-	sentPreviewImageCache.delete(path);
-	sentPreviewImageCache.set(path, cached);
-	return cached;
-}
-
-function setCachedSentPreviewImage(path: string, image: { data: string; mimeType: string } | null): void {
-	sentPreviewImageCache.set(path, image);
-	while (sentPreviewImageCache.size > SENT_PREVIEW_CACHE_LIMIT) {
-		const oldestKey = sentPreviewImageCache.keys().next().value;
-		if (!oldestKey) break;
-		sentPreviewImageCache.delete(oldestKey);
-	}
-}
-
-async function getNativeResizeImage(): Promise<
-	| ((img: ImageContent) => Promise<{ data: string; mimeType: string } | null>)
-	| null
-> {
-	if (!nativeResizeImagePromise) {
-		nativeResizeImagePromise = (async () => {
-			try {
-				const packageEntry = require.resolve("@earendil-works/pi-coding-agent");
-				const resizeModuleUrl = pathToFileURL(join(dirname(packageEntry), "utils", "image-resize.js")).href;
-				const resizeModule = await import(resizeModuleUrl);
-				if (typeof resizeModule.resizeImage !== "function") {
-					return null;
-				}
-				return async (img: ImageContent) => {
-					const resized = await resizeModule.resizeImage(img);
-					if (!resized) {
-						return null;
-					}
-					return { data: resized.data, mimeType: resized.mimeType };
-				};
-			} catch {
-				return null;
-			}
-		})();
-	}
-
-	return nativeResizeImagePromise;
-}
-
-async function prepareSentPreviewImage(path: string): Promise<{ data: string; mimeType: string } | null> {
-	const cached = getCachedSentPreviewImage(path);
-	if (cached || sentPreviewImageCache.has(path)) {
-		return cached;
-	}
-
-	try {
-		const image = loadImageBase64(path);
-		const { autoResizeImages } = loadPiImageSettings();
-		if (!autoResizeImages) {
-			setCachedSentPreviewImage(path, image);
-			return image;
-		}
-
-		const resizeImage = await getNativeResizeImage();
-		const prepared = resizeImage ? await resizeImage({ type: "image", data: image.data, mimeType: image.mimeType }) : image;
-		setCachedSentPreviewImage(path, prepared);
-		return prepared;
-	} catch {
-		setCachedSentPreviewImage(path, null);
-		return null;
-	}
-}
+	createThumbnails,
+	encodeKittyWithCrop,
+	expandPath,
+	formatRelativeTime,
+	formatSize,
+	getDefaultScreenshotDir,
+	getSourceTabs,
+	loadConfig,
+	loadImageBase64,
+	openFile,
+	type ScreenshotInfo,
+} from "./screenshots.ts";
+import { registerAttachments, updateStagedWidget } from "./attachments.ts";
 
 export default function screenshotsExtension(pi: ExtensionAPI) {
 	const config = loadConfig();
+	const stagedImages = new Map<string, ImageContent>();
+	registerAttachments(pi, stagedImages);
 
-	// Staged images waiting to be sent with the next user message
-	let stagedImages: ImageContent[] = [];
-	// Track staged paths at module level so picker can show ✓ on reopening
-	let stagedPaths = new Set<string>();
-	// Track the paths that were just sent so we can show a display-only preview in chat
-	let pendingSentPreviewPaths: string[] = [];
-	let activeContext: ExtensionContext | undefined;
-
-	function takeStagedImages(ctx: ExtensionContext): ImageContent[] {
-		const images = [...stagedImages];
-		pendingSentPreviewPaths = [...stagedPaths];
-		stagedImages = [];
-		stagedPaths.clear();
-		ctx.ui.setWidget("screenshots-staged", undefined);
-		return images;
+	async function openPicker(ctx: ExtensionContext) {
+		await showScreenshotSelector(ctx);
+		updateStagedWidget(ctx, stagedImages.size);
 	}
 
-	pi.on("session_start", async (_event, ctx) => {
-		activeContext = ctx;
-
-		const previewPaths = new Set<string>();
-		for (const entry of ctx.sessionManager.getBranch()) {
-			if (entry.type !== "custom_message") continue;
-			if (entry.customType !== SENT_PREVIEW_CUSTOM_TYPE) continue;
-			const details = entry.details as SentScreenshotPreviewDetails | undefined;
-			for (const path of details?.paths || []) {
-				if (typeof path === "string") {
-					previewPaths.add(path);
-				}
-			}
+	function clearStaged(ctx: ExtensionContext) {
+		const count = stagedImages.size;
+		stagedImages.clear();
+		updateStagedWidget(ctx, stagedImages.size);
+		if (count > 0) {
+			ctx.ui.notify(`Cleared ${count} staged screenshot${count === 1 ? "" : "s"}`, "info");
 		}
-
-		await Promise.all(Array.from(previewPaths, (path) => prepareSentPreviewImage(path)));
-	});
-
-	const stopQueueSteerAttachments = pi.events.on(QUEUE_STEER_ATTACHMENTS_EVENT, (value) => {
-		if (!Check(QueueSteerAttachmentsEventSchema, value) || stagedImages.length === 0 || !activeContext) return;
-		value.attach(takeStagedImages(activeContext));
-	});
-
-	pi.on("session_shutdown", () => {
-		stopQueueSteerAttachments();
-		activeContext = undefined;
-	});
-
-	pi.registerMessageRenderer<SentScreenshotPreviewDetails>(SENT_PREVIEW_CUSTOM_TYPE, (message, options, theme) => {
-		const details = message.details || {};
-		const allPaths = (details.paths || []).filter((path): path is string => typeof path === "string");
-		const totalCount = details.totalCount ?? allPaths.length;
-		const visibleLimit = options.expanded ? SENT_PREVIEW_MAX_VISIBLE_EXPANDED : SENT_PREVIEW_MAX_VISIBLE_COLLAPSED;
-		const visiblePaths = allPaths.slice(0, visibleLimit);
-		const hiddenCount = Math.max(0, totalCount - visiblePaths.length);
-		const { showImages } = loadPiImageSettings();
-		const container = new Container();
-
-		if (visiblePaths.length === 0) {
-			container.addChild(new Text(theme.fg("dim", "No screenshot previews available"), 0, 0));
-			return container;
-		}
-
-		for (let index = 0; index < visiblePaths.length; index++) {
-			const path = visiblePaths[index]!;
-			if (index > 0) {
-				container.addChild(new Spacer(1));
-			}
-			const image = getCachedSentPreviewImage(path);
-			if (showImages && image) {
-				const dimensions = getTerminalImageDimensions(image.data, image.mimeType);
-				const cellDimensions = getCellDimensions();
-				const naturalWidthCells = dimensions
-					? Math.max(1, Math.ceil(dimensions.widthPx / Math.max(1, cellDimensions.widthPx)))
-					: SENT_PREVIEW_WIDTH_COLLAPSED;
-				const maxWidthCells = Math.min(
-					options.expanded ? SENT_PREVIEW_WIDTH_EXPANDED : SENT_PREVIEW_WIDTH_COLLAPSED,
-					naturalWidthCells,
-				);
-				container.addChild(
-					new Image(
-						image.data,
-						image.mimeType,
-						{ fallbackColor: (text: string) => theme.fg("customMessageText", text) },
-						{ maxWidthCells },
-					),
-				);
-			} else {
-				container.addChild(new Text(theme.fg("dim", basename(path)), 0, 0));
-			}
-		}
-
-		if (hiddenCount > 0) {
-			container.addChild(new Spacer(1));
-			container.addChild(
-				new Text(theme.fg("dim", `+${hiddenCount} more screenshot${hiddenCount === 1 ? "" : "s"}`), 0, 0),
-			);
-		}
-
-		return container;
-	});
-
-	pi.on("context", (event) => {
-		return {
-			messages: event.messages.filter(
-				(message) => !(message.role === "custom" && message.customType === SENT_PREVIEW_CUSTOM_TYPE),
-			),
-		};
-	});
-
-	pi.on("before_agent_start", async (event) => {
-		if (event.messageType !== "user") return undefined;
-		if (pendingSentPreviewPaths.length === 0) {
-			return undefined;
-		}
-
-		const sentPaths = [...pendingSentPreviewPaths];
-		pendingSentPreviewPaths = [];
-		await Promise.all(sentPaths.map((path) => prepareSentPreviewImage(path)));
-		return {
-			message: {
-				customType: SENT_PREVIEW_CUSTOM_TYPE,
-				content: `Sent ${sentPaths.length} screenshot${sentPaths.length === 1 ? "" : "s"}`,
-				display: true,
-				details: {
-					paths: sentPaths,
-					totalCount: sentPaths.length,
-				},
-			},
-		};
-	});
-
-	/**
-	 * Get source tabs based on configuration.
-	 */
-	function getSourceTabs(): SourceTab[] {
-		const sources = config.sources && config.sources.length > 0
-			? [...config.sources]
-			: [process.env.PI_SCREENSHOTS_DIR || getDefaultScreenshotDir()];
-
-		return sources.map((source) => {
-			const screenshots = getScreenshotsFromSource(source);
-			// Sort by mtime descending (most recent first)
-			screenshots.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
-
-			return {
-				label: createSourceLabel(source),
-				pattern: source,
-				screenshots,
-			};
-		});
 	}
 
-	// Intercept input events to attach staged images
-	pi.on("input", (event, ctx) => {
-		activeContext = ctx;
-		if (event.source !== "interactive" || stagedImages.length === 0) {
-			return { action: "continue" as const };
-		}
-
-		// Attach staged images to the user's message
-		const imagesToAttach = takeStagedImages(ctx);
-
-		return {
-			action: "transform" as const,
-			text: event.text,
-			images: [...(event.images || []), ...imagesToAttach],
-		};
+	const description = "Show recent screenshots for quick attachment";
+	pi.registerCommand("ss", { description, handler: async (_args, ctx) => openPicker(ctx) });
+	pi.registerShortcut(Key.ctrl("`"), { description, handler: openPicker });
+	pi.registerCommand("ss-clear", {
+		description: "Clear staged screenshots",
+		handler: async (_args, ctx) => {
+			if (!stagedImages.size) ctx.ui.notify("No staged screenshots to clear", "info");
+			clearStaged(ctx);
+		},
+	});
+	pi.registerShortcut(Key.ctrl("1"), {
+		description: "Clear staged screenshots",
+		handler: async (ctx) => clearStaged(ctx),
 	});
 
-	// Helper to get image dimensions (for PNG/JPEG/WebP/GIF when available)
-	function getImageDimensions(base64Data: string, mimeType: string): { width: number; height: number } | null {
-		const dims = getTerminalImageDimensions(base64Data, mimeType);
-		return dims ? { width: dims.widthPx, height: dims.heightPx } : null;
-	}
-
-	/**
-	 * Show screenshot selector UI with tabs.
-	 */
 	async function showScreenshotSelector(ctx: ExtensionContext): Promise<void> {
-		let tabs = getSourceTabs();
-
-		// Filter out empty tabs
-		const nonEmptyTabs = tabs.filter((t) => t.screenshots.length > 0);
-
-		if (nonEmptyTabs.length === 0) {
+		const tabs = getSourceTabs(config).filter((tab) => tab.screenshots.length > 0);
+		if (tabs.length === 0) {
 			const sources = config.sources?.join(", ") || getDefaultScreenshotDir();
 			ctx.ui.notify(`No screenshots found in: ${sources}`, "warning");
 			return;
 		}
 
-		tabs = nonEmptyTabs;
-
 		// Detect SSH session - inline images don't work over SSH
 		const isSSH = !!(process.env.SSH_CONNECTION || process.env.SSH_CLIENT);
 
-		// Lazy-load thumbnails (load on demand, skip files > 5MB)
-		const MAX_THUMB_SIZE = 5 * 1024 * 1024; // 5MB
-		const SYNC_THUMB_SIZE = 300 * 1024; // Keep small previews snappy
-		const thumbnails: Map<string, { data: string; mimeType: string } | null> = new Map();
-		const thumbnailLoads: Map<string, Promise<void>> = new Map();
-		const imageDimensionsCache: Map<string, { width: number; height: number } | null> = new Map();
-		let requestPreviewRender: (() => void) | null = null;
-
-		function isThumbnailLoading(path: string): boolean {
-			return thumbnailLoads.has(path);
-		}
-
-		function startThumbnailLoad(screenshot: ScreenshotInfo): void {
-			if (thumbnails.has(screenshot.path) || thumbnailLoads.has(screenshot.path)) {
-				return;
-			}
-
-			if (screenshot.size > MAX_THUMB_SIZE) {
-				thumbnails.set(screenshot.path, null);
-				return;
-			}
-
-			const loadPromise = loadImageBase64Async(screenshot.path)
-				.then((img) => {
-					thumbnails.set(screenshot.path, img);
-					imageDimensionsCache.delete(screenshot.path);
-				})
-				.catch(() => {
-					thumbnails.set(screenshot.path, null);
-					imageDimensionsCache.delete(screenshot.path);
-				})
-				.finally(() => {
-					thumbnailLoads.delete(screenshot.path);
-					requestPreviewRender?.();
-				});
-
-			thumbnailLoads.set(screenshot.path, loadPromise);
-		}
-
-		function loadThumbnail(screenshot: ScreenshotInfo): { data: string; mimeType: string } | null {
-			if (thumbnails.has(screenshot.path)) {
-				return thumbnails.get(screenshot.path) || null;
-			}
-			if (screenshot.size > MAX_THUMB_SIZE) {
-				thumbnails.set(screenshot.path, null);
-				return null;
-			}
-
-			// Small files are loaded synchronously for immediate preview.
-			if (screenshot.size <= SYNC_THUMB_SIZE) {
-				try {
-					const img = loadImageBase64(screenshot.path);
-					thumbnails.set(screenshot.path, img);
-					return img;
-				} catch {
-					thumbnails.set(screenshot.path, null);
-					return null;
-				}
-			}
-
-			// Larger files are loaded asynchronously to avoid UI stalls.
-			startThumbnailLoad(screenshot);
-
-			if (thumbnails.has(screenshot.path)) {
-				return thumbnails.get(screenshot.path) || null;
-			}
-
-			return null;
-		}
-
-		function getScreenshotDimensions(screenshot: ScreenshotInfo): { width: number; height: number } | null {
-			if (imageDimensionsCache.has(screenshot.path)) {
-				return imageDimensionsCache.get(screenshot.path) || null;
-			}
-
-			const thumb = loadThumbnail(screenshot);
-			if (!thumb) {
-				// Cache null only when loading finished and no preview is available.
-				if (thumbnails.has(screenshot.path) && !isThumbnailLoading(screenshot.path)) {
-					imageDimensionsCache.set(screenshot.path, null);
-				}
-				return null;
-			}
-
-			const dims = getImageDimensions(thumb.data, thumb.mimeType);
-			imageDimensionsCache.set(screenshot.path, dims);
-			return dims;
-		}
-
-		// Track which screenshots have been staged during this session (by path)
-		// Initialize from module-level stagedPaths so reopening shows previously staged items
-		const alreadyStaged = new Set<string>(stagedPaths);
 		let clearedStagedCount = 0;
+		let requestPreviewRender: (() => void) | null = null;
+		const { loadThumbnail, isThumbnailLoading, getScreenshotDimensions, forgetThumbnail } =
+			createThumbnails(() => requestPreviewRender?.());
 
 		let result: string[] | null;
 		try {
@@ -890,40 +232,13 @@ export default function screenshotsExtension(pi: ExtensionAPI) {
 				return true;
 			}
 
-			// Helper to toggle stage/unstage a screenshot
 			function toggleStageScreenshot(screenshot: ScreenshotInfo): void {
-				if (alreadyStaged.has(screenshot.path)) {
-					// Unstage - remove from stagedImages, alreadyStaged, and stagedPaths
-					const pathsArray = [...alreadyStaged];
-					const pathIndex = pathsArray.indexOf(screenshot.path);
-					if (pathIndex !== -1) {
-						stagedImages.splice(pathIndex, 1);
-					}
-					alreadyStaged.delete(screenshot.path);
-					stagedPaths.delete(screenshot.path);
-					return;
-				}
-
-				// Stage - add to stagedImages and track path
+				if (stagedImages.delete(screenshot.path)) return;
 				try {
-					const img = loadImageBase64(screenshot.path);
-					stagedImages.push({
-						type: "image",
-						mimeType: img.mimeType,
-						data: img.data,
-					});
-					alreadyStaged.add(screenshot.path);
-					stagedPaths.add(screenshot.path);
+					stagedImages.set(screenshot.path, { type: "image", ...loadImageBase64(screenshot.path) });
 				} catch {
-					// Silently fail for individual staging
+					ctx.ui.notify("Could not stage " + screenshot.name, "error");
 				}
-			}
-
-			// Helper to clear all staged screenshots
-			function clearAllStaged(): void {
-				stagedImages = [];
-				alreadyStaged.clear();
-				stagedPaths.clear();
 			}
 
 			// Typical terminal cell dimensions (pixels)
@@ -979,59 +294,6 @@ export default function screenshotsExtension(pi: ExtensionAPI) {
 				maxPanY: number;
 				renderWidthCells: number;
 				renderRows: number;
-			}
-
-			function encodeKittyWithCrop(
-				base64Data: string,
-				options: {
-					columns: number;
-					rows: number;
-					imageId: number;
-					cropX: number;
-					cropY: number;
-					cropWidth: number;
-					cropHeight: number;
-				}
-			): string {
-				const CHUNK_SIZE = 4096;
-				const params = [
-					"a=T",
-					"f=100",
-					"q=2",
-					`c=${Math.max(1, Math.floor(options.columns))}`,
-					`r=${Math.max(1, Math.floor(options.rows))}`,
-					`i=${options.imageId}`,
-					`x=${Math.max(0, Math.floor(options.cropX))}`,
-					`y=${Math.max(0, Math.floor(options.cropY))}`,
-					`w=${Math.max(1, Math.floor(options.cropWidth))}`,
-					`h=${Math.max(1, Math.floor(options.cropHeight))}`,
-				];
-
-				if (base64Data.length <= CHUNK_SIZE) {
-					return `\x1b_G${params.join(",")};${base64Data}\x1b\\`;
-				}
-
-				const chunks: string[] = [];
-				let offset = 0;
-				let firstChunk = true;
-
-				while (offset < base64Data.length) {
-					const chunk = base64Data.slice(offset, offset + CHUNK_SIZE);
-					const isLast = offset + CHUNK_SIZE >= base64Data.length;
-
-					if (firstChunk) {
-						chunks.push(`\x1b_G${params.join(",")},m=1;${chunk}\x1b\\`);
-						firstChunk = false;
-					} else if (isLast) {
-						chunks.push(`\x1b_Gm=0;${chunk}\x1b\\`);
-					} else {
-						chunks.push(`\x1b_Gm=1;${chunk}\x1b\\`);
-					}
-
-					offset += CHUNK_SIZE;
-				}
-
-				return chunks.join("");
 			}
 
 			function getZoomViewportGeometry(
@@ -1386,7 +648,7 @@ export default function screenshotsExtension(pi: ExtensionAPI) {
 								const itemIndex = scrollOffset + i;
 								if (itemIndex < screenshots.length) {
 									const screenshot = screenshots[itemIndex];
-									const isStaged = alreadyStaged.has(screenshot.path);
+									const isStaged = stagedImages.has(screenshot.path);
 									const isCursor = itemIndex === cursor;
 
 									// Show different indicators
@@ -1419,7 +681,7 @@ export default function screenshotsExtension(pi: ExtensionAPI) {
 					}
 
 					// Footer
-					const stagedCount = alreadyStaged.size;
+					const stagedCount = stagedImages.size;
 					const zoomSelectionLocked = previewZoom && supportsKittyInspector && zoomLevel > ZOOM_LEVEL_MIN;
 					lines.push("");
 					if (nukeWarning) {
@@ -1485,17 +747,8 @@ export default function screenshotsExtension(pi: ExtensionAPI) {
 							for (const screenshot of [...tabScreenshots]) {
 								try {
 									unlinkSync(screenshot.path);
-									thumbnails.delete(screenshot.path);
-									imageDimensionsCache.delete(screenshot.path);
-									if (alreadyStaged.has(screenshot.path)) {
-										const pathsArray = [...alreadyStaged];
-										const pathIndex = pathsArray.indexOf(screenshot.path);
-										if (pathIndex !== -1) {
-											stagedImages.splice(pathIndex, 1);
-										}
-										alreadyStaged.delete(screenshot.path);
-										stagedPaths.delete(screenshot.path);
-									}
+									forgetThumbnail(screenshot.path);
+									stagedImages.delete(screenshot.path);
 								} catch {
 									// Silently fail for individual files
 								}
@@ -1665,13 +918,13 @@ export default function screenshotsExtension(pi: ExtensionAPI) {
 					} else if (data === "o") {
 						// Open in default image viewer
 						if (screenshots[cursor]) {
-							openFile(screenshots[cursor].path);
+							openFile(screenshots[cursor].path, ctx);
 						}
 					} else if (data === "x" || data === "X") {
 						// Clear all staged screenshots
-						if (alreadyStaged.size > 0) {
-							clearedStagedCount = alreadyStaged.size;
-							clearAllStaged();
+						if (stagedImages.size > 0) {
+							clearedStagedCount = stagedImages.size;
+							stagedImages.clear();
 							tui.requestRender();
 						}
 					} else if (data === "d" || data === "D") {
@@ -1681,21 +934,8 @@ export default function screenshotsExtension(pi: ExtensionAPI) {
 						const screenshot = screenshots[cursor];
 						try {
 							unlinkSync(screenshot.path);
-
-							// Remove from thumbnails cache
-							thumbnails.delete(screenshot.path);
-							imageDimensionsCache.delete(screenshot.path);
-
-							// Remove from alreadyStaged if it was staged
-							if (alreadyStaged.has(screenshot.path)) {
-								const pathsArray = [...alreadyStaged];
-								const pathIndex = pathsArray.indexOf(screenshot.path);
-								if (pathIndex !== -1) {
-									stagedImages.splice(pathIndex, 1);
-								}
-								alreadyStaged.delete(screenshot.path);
-								stagedPaths.delete(screenshot.path);
-							}
+							forgetThumbnail(screenshot.path);
+							stagedImages.delete(screenshot.path);
 
 							// Remove from current tab's screenshots
 							const tabScreenshots = tabs[activeTab].screenshots;
@@ -1740,91 +980,16 @@ export default function screenshotsExtension(pi: ExtensionAPI) {
 			requestPreviewRender = null;
 		}
 
-		if (alreadyStaged.size === 0 && clearedStagedCount > 0) {
+		if (stagedImages.size === 0 && clearedStagedCount > 0) {
 			ctx.ui.notify(
 				`Cleared ${clearedStagedCount} staged screenshot${clearedStagedCount === 1 ? "" : "s"}`,
 				"info"
 			);
 		}
 
-		// User cancelled
-		if (result === null) {
-			return;
-		}
-
-		// Show notification if anything was staged
-		if (alreadyStaged.size > 0) {
-			const count = alreadyStaged.size;
-			const totalStaged = stagedImages.length;
-			const label = count === 1 ? "screenshot" : "screenshots";
-
-			if (totalStaged > count) {
-				ctx.ui.notify(`Added ${count} ${label} (${totalStaged} total). Type your message and send.`, "info");
-			} else {
-				ctx.ui.notify(`${count} ${label} staged. Type your message and send.`, "info");
-			}
+		if (result !== null && stagedImages.size > 0) {
+			const label = stagedImages.size === 1 ? "screenshot" : "screenshots";
+			ctx.ui.notify(`${stagedImages.size} ${label} staged. Type your message and send.`, "info");
 		}
 	}
-
-	// Helper to update the staged images widget
-	function updateStagedWidget(ctx: ExtensionContext) {
-		if (stagedImages.length > 0) {
-			const label = stagedImages.length === 1 ? "screenshot" : "screenshots";
-			ctx.ui.setWidget(
-				"screenshots-staged",
-				[`\uD83D\uDCF7 ${stagedImages.length} ${label} staged (Ctrl+1 to clear)`],
-				{ placement: "belowEditor" }
-			);
-		} else {
-			ctx.ui.setWidget("screenshots-staged", undefined);
-		}
-	}
-
-	// Register command
-	pi.registerCommand("ss", {
-		description: "Show recent screenshots for quick attachment",
-		handler: async (_args, ctx) => {
-			await showScreenshotSelector(ctx);
-			updateStagedWidget(ctx);
-		},
-	});
-
-	// Register command to clear staged screenshots
-	pi.registerCommand("ss-clear", {
-		description: "Clear staged screenshots",
-		handler: async (_args, ctx) => {
-			const count = stagedImages.length;
-			stagedImages = [];
-			stagedPaths.clear();
-			updateStagedWidget(ctx);
-			if (count > 0) {
-				ctx.ui.notify(`Cleared ${count} staged screenshot${count === 1 ? "" : "s"}`, "info");
-			} else {
-				ctx.ui.notify("No staged screenshots to clear", "info");
-			}
-		},
-	});
-
-	// Register keyboard shortcut
-	pi.registerShortcut(Key.ctrl("`"), {
-		description: "Show recent screenshots",
-		handler: async (ctx) => {
-			await showScreenshotSelector(ctx);
-			updateStagedWidget(ctx);
-		},
-	});
-
-	// Register shortcut to clear staged screenshots
-	pi.registerShortcut(Key.ctrl("1"), {
-		description: "Clear staged screenshots",
-		handler: async (ctx) => {
-			const count = stagedImages.length;
-			stagedImages = [];
-			stagedPaths.clear();
-			updateStagedWidget(ctx);
-			if (count > 0) {
-				ctx.ui.notify(`Cleared ${count} staged screenshot${count === 1 ? "" : "s"}`, "info");
-			}
-		},
-	});
 }
