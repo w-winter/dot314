@@ -23,7 +23,7 @@ import { homedir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { addUsage, answerTool, checkAnswer, formatAnswer, investigationInstructions } from "./answer.ts";
+import { addUsage, answerTool, checkAnswer, defaultAnalystPrompt, formatAnswer, investigationInstructions } from "./answer.ts";
 import { intentOutput, intentParameters, readIntentPage } from "./intent.ts";
 import {
     expandHomePath,
@@ -232,8 +232,6 @@ function parseAgentModel(value: string | undefined): { provider: string; id: str
 }
 
 function loadAgentSpec(config: ExtensionConfig): AgentSpec {
-    const defaultSystemPrompt = "You are a session transcript analyst. Give a concise answer from the available evidence.";
-
     const agentPath = (() => {
         if (config.agentPath) {
             return path.isAbsolute(config.agentPath)
@@ -248,7 +246,7 @@ function loadAgentSpec(config: ExtensionConfig): AgentSpec {
     })();
 
     if (!agentPath || !fs.existsSync(agentPath)) {
-        return { systemPrompt: defaultSystemPrompt };
+        return { systemPrompt: defaultAnalystPrompt };
     }
 
     try {
@@ -267,10 +265,10 @@ function loadAgentSpec(config: ExtensionConfig): AgentSpec {
             name: frontmatter["name"],
             model,
             thinkingLevel: thinking,
-            systemPrompt: body || defaultSystemPrompt,
+            systemPrompt: body || defaultAnalystPrompt,
         };
     } catch {
-        return { systemPrompt: defaultSystemPrompt };
+        return { systemPrompt: defaultAnalystPrompt };
     }
 }
 

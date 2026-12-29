@@ -133,7 +133,7 @@ The `session_ask` tool result reports the analyst's token usage and estimated co
 
 ## Configuration
 
-To customize the analyst, copy the [example prompt](../../examples/agents/session-ask-analyst.md) to `~/.pi/agent/agents/session-ask-analyst.md`. Session Ask reads this file directly. You can edit the prompt and its model settings there.
+To customize the analyst, copy the [example prompt](../../examples/agents/session-ask-analyst.md) to `~/.pi/agent/agents/session-ask-analyst.md`. Session Ask reads this file directly. You can edit the prompt there and optionally set `model` and `thinking` in its frontmatter.
 
 Create `config.json` next to `index.ts` (see `config.json.example`):
 

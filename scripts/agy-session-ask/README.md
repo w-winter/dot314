@@ -34,7 +34,7 @@ node scripts/agy-session-ask/cli.ts ask --pi-session ~/.pi/agent/sessions/<dir>/
 
 The CLI reads model defaults and `toolResultMaxChars` from `extensions/session-ask/config.json` in this checkout. To use the [example analyst prompt](../../examples/agents/session-ask-analyst.md), copy it to `agents/session-ask-analyst.md` at the checkout root and set `"agentName": "session-ask-analyst"` in the config. To use an existing prompt elsewhere, set `agentPath` to its absolute path.
 
-The prompt's `model` and `thinking` fields override the config defaults. Use `--model` and `--thinking` to override either for one invocation.
+If the prompt sets `model` or `thinking` in frontmatter, those values override the config defaults. Use `--model` and `--thinking` to override either for one invocation.
 
 Active-branch reconstruction reuses `scripts/agy-grounded-compaction/transcript.ts` and `scripts/agy-grounded-compaction/lineage.ts`, so abandoned `/rewind` turns are pruned and parent-fork links saved in `state.json` (or uniquely matched via `# User Requests`) are stitched automatically. If a forked session has an unresolvable parent, the CLI reports the missing pre-fork step range in its metadata.
 

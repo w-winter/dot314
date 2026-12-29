@@ -133,13 +133,13 @@ interface TranscriptFormat {
 
 const ANTIGRAVITY_TRANSCRIPT_FORMAT: TranscriptFormat = {
     systemPromptNote:
-        "Antigravity transcript note: entries are labeled `[step N]` rather than Pi entry IDs. Cite exact `[step N]` numbers (and conversation IDs when multiple stitched ancestor segments exist).",
+        "Antigravity transcript note: entries are labeled `[step N]` rather than Pi entry IDs. Quote exact relevant lines and cite `[step N]` numbers (and conversation IDs when multiple stitched ancestor segments exist).",
     citationLabel: "[step N]",
 };
 
 const PI_TRANSCRIPT_FORMAT: TranscriptFormat = {
     systemPromptNote:
-        "Pi transcript note: each entry begins with a `[#N] <timestamp> <type>` header. Cite those exact `[#N]` labels. Only the target session file is loaded. If the answer may depend on a parent session listed in the metadata, name that parent session file.",
+        "Pi transcript note: each entry begins with a `[#N] <timestamp> <type>` header. Quote exact relevant lines and cite those `[#N]` labels. Only the target session file is loaded. If the answer may depend on a parent session listed in the metadata, name that parent session file.",
     citationLabel: "[#N]",
 };
 
