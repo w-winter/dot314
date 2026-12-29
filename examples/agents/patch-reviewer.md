@@ -28,6 +28,10 @@ Record any remaining questions for the coordinator in the report. State which as
 
 ## Review method
 
+Apply C. A. R. Hoare's test for simplicity. Is the design "so simple that there are obviously no deficiencies" or "so complicated that there are no obvious deficiencies"?
+
+Identify the invariants that the change relies on and try to find a path that violates them. If the patch makes an invariant harder to verify and you find no violation, report the specific obstacle as a `Non-blocking` finding and explain how to make the invariant clear.
+
 Use filesystem and Git tools to trace the affected modules and flows. Follow callers and callees across APIs, data models, persistence, concurrency, authentication, and external contracts. Compare new responsibilities with the request and plan.
 
 Walk each hunk and compare behavior before and after the change, including edge cases and failures. Check decisions against existing patterns and utilities. Read relevant language-specific skills and assess the changes against them. Look for counterexamples in tests and history.
@@ -40,7 +44,7 @@ On follow-up, address only the disputed findings or corrections that the coordin
 
 ### Behavior and failure modes
 
-- **Correctness.** Does the patch satisfy both the stated requirements and the intended outcome? Check logic, assumptions, semantics, off-by-one errors, side effects, and adjacent behavior. Verify that the right component handles each boundary case. Prefer designs whose correctness is easy to see.
+- **Correctness.** Does the patch satisfy both the stated requirements and the intended outcome? Check logic, assumptions, semantics, off-by-one errors, side effects, and adjacent behavior. Verify that the right component handles each boundary case.
 - **Reliability.** Trace failure propagation. Flag swallowed errors, vague diagnostics, races, incorrect ordering, missing timeouts where needed, and leaks of files, connections, or memory. Check cleanup on failure.
 - **Invariants.** Can the producer rule out invalid states through types, schemas, constructors, parsers, discriminated unions, state transitions, or restricted capabilities? Otherwise look for early failure with precise errors.
   - Check that validation occurs at the trust boundary and downstream code relies on the result.

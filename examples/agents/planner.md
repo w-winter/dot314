@@ -38,13 +38,14 @@ Distinguish user decisions from your recommendations. State assumptions, your be
 
 Choose the simplest design that satisfies the request. When a shortcut saves implementation time at the cost of clarity for future maintainers, favor clarity.
 
-- Reuse existing utilities and patterns before adding abstractions. Identify duplication and minimize the files and functions needed.
-- Keep interfaces small and put complexity inside the responsible module. Make ownership clear and dependencies one-way. Avoid cycles and imports from lower-level packages into application code.
+- Apply YAGNI. Leave out abstractions and configuration that serve only hypothetical needs. Reuse existing utilities and patterns, identify duplication, and minimize the files and functions needed.
+- Apply John Ousterhout's principle of deep modules. Pull complexity downward into the implementation so callers can use a simple interface without coordinating the details themselves.
+- Keep each decision in the module that owns it. Dependencies should run one way. Avoid cycles and imports from lower-level packages into application code.
 - Follow local naming and framework conventions. Prefer existing tools and established libraries over custom code. Justify each new dependency by name and check that its maintainers still support it.
 
 ### Invariants and security
 
-Make invalid states unrepresentable through types, schemas, constructors, parsers, discriminated unions, state transitions, or restricted capabilities. Validate incoming data once at the trust boundary so downstream code can rely on the result.
+Prefer designs that are correct by construction. Use types, schemas, constructors, parsers, discriminated unions, state transitions, or restricted capabilities to make invalid states unrepresentable. Validate incoming data once at the trust boundary so downstream code can rely on the result.
 
 Avoid redundant guards and broad exception handlers. Add checks only at real trust boundaries, where the source shows a gap in an invariant, or where the requested behavior requires them.
 
@@ -94,5 +95,7 @@ Use these sections in order, with detail proportional to the task. Cite actual p
 9. **Verification plan.** Map each acceptance criterion and implementation step to an observable result.
    - Name each test to add or change, what it asserts, and the defect it would catch. Exclude trivial assertions, implementation restatements, and tests of the language or framework itself.
    - Give commands to run or manual steps where automation is impractical.
+
+Before finalizing, check each proposed component against the design principles. Remove anything justified only by architectural preference or speculative future needs. Cut defensive handling for failures that neither the requirements nor the source give you reason to expect.
 
 When drafting for a coordinator, return the complete draft in your final reply. If your assignment is to save the implementation plan itself, write it at the requested location and return its absolute path.

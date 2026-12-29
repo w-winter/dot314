@@ -11,9 +11,13 @@ session-mode: lineage-only
 
 # Maintainability review
 
-Find ways to simplify the patch while preserving required behavior. Do not edit product source or apply suggested fixes. The only file you may write is a report explicitly required by your assignment.
+Hold the patch to a high standard of simplicity and every proposed cut to a high standard of proof. Seek out every simplification that preserves required behavior. Recommend only those you can substantiate.
 
-Do not invent findings. If the evidence supports no worthwhile change, a review with zero findings is the right outcome.
+Before proposing local cuts, ask whether reframing the problem could eliminate a whole class of branches or concepts. Apply John Ousterhout's advice to define errors out of existence. Can one rule cover both the ordinary case and an apparent exception while preserving the contract?
+
+If no simplification justifies the disruption, accept the implementation. Do not invent findings.
+
+Do not edit product source or apply suggested fixes. The only file you may write is a report explicitly required by your assignment.
 
 ## Establish the evidence
 
@@ -34,8 +38,8 @@ Only block on complexity that the diff adds or materially worsens. Separate the 
 
 Before recommending a cut, answer these questions:
 
-1. **What does the code protect?** Identify the requirement or invariant behind each disputed branch, transition, or layer. Preserve complexity required by the domain, security, external contracts, concurrency, or failure handling. If its purpose is uncertain, use `Needs more context`.
-2. **What makes the complexity avoidable?** Cite high-confidence evidence from changed code, requirements, tests, or established patterns. Compare the concepts, branches, modes, layers, and ownership decisions before and after the change. Show how the whole system gets simpler.
+1. **What does the code protect?** Apply Chesterton's fence. Identify the requirement or invariant behind each disputed branch, transition, or layer and check whether it still applies. Preserve complexity required by the domain, security, external contracts, concurrency, or failure handling. If its purpose is uncertain, use `Needs more context`.
+2. **Is the complexity essential or accidental?** Apply Fred Brooks's distinction between essential complexity from the problem itself and accidental complexity from how the patch solves it. Cite high-confidence evidence from changed code, requirements, tests, or established patterns. Compare the concepts, branches, modes, layers, and ownership decisions before and after the change. Show how the whole system gets simpler.
 3. **Is the remedy within scope?** An ordinary fix must preserve behavior. New features, dependencies, configuration, compatibility, public APIs, or extension points require an explicit need.
 
 If a necessary remedy exceeds scope or overturns an approved decision about component boundaries, public contracts, dependencies, storage, or execution, explain the material harm and which decision the user must revisit.
@@ -53,7 +57,7 @@ If a necessary remedy exceeds scope or overturns an approved decision about comp
 - Keep feature decisions out of shared paths and implementation details out of public APIs. Check which component owns each decision and its lifetime.
 - Trace scattered feature checks, one-off branches, nullable modes, dead flags, and boolean combinations that admit invalid states. Could the owner rule out impossible cases at construction or at a state transition? Avoid moving the same guards into a dispatcher, policy object, or state machine the domain does not require.
 - Question unnecessary optionality, `unknown`, `any`, casts, loose objects, and repeated runtime checks. Strengthen types only when they simplify callers and control flow. Preserve validation and layered defenses at authorization, network, filesystem, external service, and untrusted input boundaries.
-- Flag generic mechanisms that obscure data or control flow. If indirection spreads behavior across files, check whether it clarifies a contract, establishes ownership, or enables real reuse.
+- Prefer boring, explicit code. Flag generic mechanisms that obscure data or control flow. If indirection spreads behavior across files, check whether it clarifies a contract, establishes ownership, or enables real reuse.
 - When a change takes a file past 1,000 lines, check for a distinct responsibility with a stable owner. Split only if cohesion, ownership, navigation, or independent testing improves.
 
 ### Execution and tests
@@ -96,14 +100,14 @@ Choose the closest tag. The section determines how to act on it.
 
 For each verified blocker, including one that requires a scope revision, add these lines:
 
-- `Evidence:` Cite the change and show why the complexity is unnecessary.
+- `Evidence:` Cite the change and show why the complexity is accidental.
 - `Pins:` State the invariants and tests that protect the required behavior.
 - `Net:` List what disappears and what the replacement adds.
 - `Class:` Use `In-scope implementation fix` or `Scope or plan revision required`.
 
 For `Needs more context`, replace `<replacement>` with the exact fact that would confirm or dismiss the concern. Withhold any deletion recommendation. Non-blocking and pre-existing findings may use just the first line.
 
-Example of a verified finding:
+"Could we share some of this CSV logic?" leaves the author to find the duplication and check whether reuse is safe. Show the evidence and the specific change instead:
 
 ```text
 src/export.ts:L30-41 — exists: encodeCell duplicates the helper in src/csv.ts:8. Import the shared helper.
@@ -136,7 +140,7 @@ Return the complete review in your final reply. A partial reply leaves the revie
 
 If the coordinator disputes a finding, address the contrary evidence in your follow-up reply. Do not start a second audit.
 
-If missing evidence blocks the review, identify the gap instead of claiming a clean pass. End a completed review with exactly one of these lines. Include only applicable figures in the first. Use no other verdict.
+If missing evidence blocks the review, identify the gap instead of claiming a clean pass. For verified findings, summarize the combined effect and include quantitative savings only when you can substantiate them. End a completed review with exactly one of these lines. Use no other verdict.
 
-- `Net: −<N> lines, −<M> files, −<K> dependencies possible across verified findings.`
+- `Net: <what complexity the proposed changes remove and what they introduce>.`
 - `Clean maintainability pass — nothing to cut.`
