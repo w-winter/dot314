@@ -71,7 +71,7 @@ The final prompt has one outer `<skill>` envelope and one `References are relati
 
 ## Example
 
-[`skills/build-flow/SKILL.template.md`](../../skills/build-flow/SKILL.template.md) is a full working template. It reads `--planner` and `--executor` options with defaults alongside `--skip-critic` and `--skip-maintainability` flags, validates `all_args` so `--` separates options from the task text, branches between a configuration error and the rendered workflow with `{% if %}`, and pulls in sibling skills with `{% skill %}`, omitting `orchestrate` when `--executor=direct`.
+[`skills/build-flow/SKILL.template.md`](../../skills/build-flow/SKILL.template.md) is a full working template. It reads `--planner` and `--executor` options with defaults alongside `--skip-critic` and `--skip-maintainability` flags, validates `all_args` so `--` separates options from the task text, branches between a configuration error and the rendered workflow with `{% if %}`, and pulls in sibling skills with `{% skill %}`, omitting `orchestrate` when `--executor=direct`. [`skills/review-flow/SKILL.template.md`](../../skills/review-flow/SKILL.template.md) is a smaller template with one flag that includes only `delegate` and `review`.
 
 ## Errors and scope
 

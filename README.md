@@ -89,6 +89,7 @@ The bundled [skill-templates](extensions/skill-templates/) extension, also on [n
 
 The skills and scripts below are outside the Git package. To use them, clone this repository, add skill directories to the `skills` array in `~/.pi/agent/settings.json`, and run scripts from the checkout. The [skills list](skills/README.markdown) and [scripts reference](scripts/README.md) describe each one.
 
+- [build-flow](skills/build-flow/) and [review-flow](skills/review-flow/): plan and implement a change or start with an existing patch. Both coordinate independent reviews, apply fixes, and verify them
 - [session-retrieval](skills/session-retrieval/) and [session-index](scripts/session-index/): search Pi, Claude Code, Codex, and Antigravity sessions with SQLite FTS5
 - [session-view](scripts/session-view/): print a session transcript, optionally with tool calls and results
 - [intercom-resume](skills/intercom-resume/): message a local Pi session that isn't connected to [Intercom](https://github.com/nicobailon/pi-intercom), resuming it in a Rex tab if it has closed

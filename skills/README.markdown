@@ -6,7 +6,7 @@ See [Skills and scripts](../README.md#skills-and-scripts) for how to enable thes
   - Combines `delegate`, `plan`, `orchestrate`, and `review` into one workflow that plans a change, asks for approval of the plan and execution route, implements and validates the changes, and coordinates independent reviews and fix verification. Invoke with `/skill:build-flow [options] -- <task>`. See [`SKILL.template.md`](build-flow/SKILL.template.md) for the workflow options.
 
 - ● [`delegate/`](delegate/)
-  - Establishes writable versus read-only workspace roots, sharpens the task against repository evidence, records user intent and approvals with message IDs, and briefs tool-capable subagents such as an [`explorer`](../examples/agents/explorer.md). Also provides the shared delegation protocol used by `plan`, `orchestrate`, `review`, and `build-flow`. Invoke with `/skill:delegate`.
+  - Establishes writable versus read-only workspace roots, sharpens the task against repository evidence, records user intent and approvals with message IDs, and briefs tool-capable subagents such as an [`explorer`](../examples/agents/explorer.md). Also provides the shared delegation protocol used by `plan`, `orchestrate`, `review`, `build-flow`, and `review-flow`. Invoke with `/skill:delegate`.
 
 - ● [`gemini-orca/`](gemini-orca/)
   - Consult Gemini on plans, reviews, investigations, or rephrasing, or delegate coding in an interactive Antigravity CLI (`agy`) tab in Orca. Files under `prompt-exports/` hold long prompts and results. The skill covers waiting for completion and resuming conversations by ID. Invoke with `/skill:gemini-orca`.
@@ -29,7 +29,10 @@ See [Skills and scripts](../README.md#skills-and-scripts) for how to enable thes
   - Post-hoc review of docs, comments, and prompts (user-facing or agent-facing) for the curse-of-knowledge failure mode: models write as if the reader shares their context window, leaking local jargon, plan/changelog language, and orphaned deixis, while omitting definitions and grounding a cold reader needs. Names the intended reader per file, then fixes leakage and omission directly.
 
 - ● [`review/`](review/)
-  - Reviews an exact Git comparison with an independent [`patch-reviewer`](../examples/agents/patch-reviewer.md). Standalone `/skill:review` is report-only by default and adds a parallel [`maintainability-reviewer`](../examples/agents/maintainability-reviewer.md) on request. `build-flow` runs both reviewers in parallel unless you pass `--skip-maintainability`. When you authorize corrections, the coordinator verifies maintainability edits itself and resumes `patch-reviewer` to check correctness fixes and behavior-affecting changes.
+  - Reviews an exact Git comparison with an independent [`patch-reviewer`](../examples/agents/patch-reviewer.md). Standalone `/skill:review` is report-only by default and adds a parallel [`maintainability-reviewer`](../examples/agents/maintainability-reviewer.md) on request. `build-flow` and `review-flow` run both reviewers in parallel unless you pass `--skip-maintainability`. When you authorize corrections, the coordinator verifies maintainability edits itself and resumes `patch-reviewer` to check correctness fixes and behavior-affecting changes.
+
+- ● [`review-flow/`](review-flow/)
+  - Runs the review stage of `build-flow` on an existing change. It starts with fresh reviewers unless you ask to continue an earlier review. The coordinator applies and verifies fixes within the scope of your request and approved decisions. Invoke with `/skill:review-flow [--skip-maintainability] -- <task>`.
 
 - ● [`rex-pane-message/`](../examples/skills/rex-pane-message/)
   - Send a message to an agent in another Rex pane, for example from Pi to Claude Code. The helpers list panes by name, wait for its turn to finish, and send the message as a single paste.
@@ -40,7 +43,7 @@ See [Skills and scripts](../README.md#skills-and-scripts) for how to enable thes
 
 ## Planning, implementation, and review
 
-`delegate`, `plan`, `orchestrate`, `review`, and `build-flow` work together with [Pi Interactive Subagents](https://github.com/w-winter/pi-interactive-subagents), [Session Ask](../extensions/session-ask/), [Skill Templates](../extensions/skill-templates/), and [Interview](https://www.npmjs.com/package/pi-interview).
+`delegate`, `plan`, `orchestrate`, `review`, `build-flow`, and `review-flow` work together with [Pi Interactive Subagents](https://github.com/w-winter/pi-interactive-subagents), [Session Ask](../extensions/session-ask/), [Skill Templates](../extensions/skill-templates/), and [Interview](https://www.npmjs.com/package/pi-interview).
 
 For the full workflow, copy `explorer.md`, `planner.md`, `plan-critic.md`, `implementer.md`, `patch-reviewer.md`, and `maintainability-reviewer.md` from [examples/agents/](../examples/agents/) into your project's `.pi/agents/` or your global `~/.pi/agent/agents/`. If you already have roles with those names, check that they use `session-mode: lineage-only` and have access to repository tools.
 
@@ -55,9 +58,15 @@ Run `delegate`, `plan`, `orchestrate`, or `review` on its own, or use `build-flo
 
 By default, your main session drafts the plan while following the active `planner` prompt. The second example delegates both planning and implementation. Both pause with Interview so you can confirm the plan and execution route before editing code.
 
+To review and correct a change you've already made, use `review-flow`, which starts at the review stage:
+
+```text
+/skill:review-flow -- Review the uncommitted billing webhook changes
+```
+
 To use a different model or thinking level when your main session drafts the plan, configure a `planning` preset in [pi-prompt-template-model](https://github.com/w-winter/pi-prompt-template-model#phase-presets). `plan` restores your settings before returning the plan. `build-flow` keeps the preset through approval, then restores your settings before implementation.
 
-The five skills share `delegate`'s rules for scoping and briefing work. Pi Interactive Subagents launches the example roles in `lineage-only` sessions. Each child starts with a link to the parent session and inspects the repository directly. Sharing selected messages instead of the full transcript reduces the risk that the coordinator's earlier conclusions will bias critics and reviewers. When a blocking ambiguity stops a child mid-turn, the child can send a question to the coordinator through `caller_ping`.
+The six skills share `delegate`'s rules for scoping and briefing work. Pi Interactive Subagents launches the example roles in `lineage-only` sessions. Each child starts with a link to the parent session and inspects the repository directly. Sharing selected messages instead of the full transcript reduces the risk that the coordinator's earlier conclusions will bias critics and reviewers. When a blocking ambiguity stops a child mid-turn, the child can send a question to the coordinator through `caller_ping`.
 
 Pi Interactive Subagents delivers each child's final reply to the coordinator. The coordinator saves the implementation plan in the project and can retrieve earlier replies through Session Ask.
 
