@@ -181,7 +181,9 @@ Integrity events are recorded in `claude-bridge-integrity` entries in the Pi ses
 
 Rate-limit warnings appear once per account and Pi interface for each status and limit type until the reported reset time changes. A rejected allowance remains the cause of a later connection error or idle timeout so Pi treats it as a nonretryable quota error. Claude Code can still recover and complete the request successfully. Cancellation and the usage-credit policy take precedence.
 
-Pi's token usage reflects the latest Claude request's context, including cache reads and writes. If Claude makes several requests for internal tools or a deferred message within one Pi response, Pi excludes the earlier requests from these counters, so they don't measure total subscription usage. Output token totals include reasoning tokens, and cache-write totals include one-hour cache writes.
+Pi's token counts cover the latest Claude request, including cache reads and writes. If Claude makes several requests for internal tools or a deferred message within one Pi response, Pi excludes the earlier requests from both the token counts and the cost estimate. Output tokens include reasoning tokens.
+
+Pi estimates the cost of those tokens at [Anthropic's API rates](https://platform.claude.com/docs/en/about-claude/pricing), with separate rates for five-minute and one-hour cache writes. Your Claude subscription usage and charges can differ from this estimate.
 
 Maintainer notes and the test suites are in [DEVELOPMENT.md](DEVELOPMENT.md).
 

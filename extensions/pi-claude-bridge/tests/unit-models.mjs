@@ -5,6 +5,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { calculateCost } from "@earendil-works/pi-ai";
 import { FABLE_5_1_MODEL_ID, FABLE_5_2_MODEL_ID, FABLE_FALLBACK_MODEL_ID, MODEL_IDS_IN_ORDER, OPUS_5_5_MODEL_ID, OPUS_5_MODEL_ID, SONNET_5_MODEL_ID, buildModels, fallbackModelForPrimaryModel, modelDisplayName } from "../src/models.js";
 import { buildClaudeQueryOptions } from "../src/query-options.js";
 
@@ -128,11 +129,27 @@ describe("MODELS projection", () => {
 		assert.deepEqual(fable?.thinkingLevelMap, { xhigh: "max" });
 	});
 
-	it("zeros out cost regardless of pi-ai pricing", () => {
-		const models = buildModels(MODEL_IDS_IN_ORDER.map(mockPiAiModel));
-		for (const m of models) {
-			assert.deepEqual(m.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+	it("keeps pi-ai's prices, including long-context tiers", () => {
+		const cost = {
+			input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25,
+			tiers: [{ inputTokensAbove: 200_000, input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 }],
+		};
+		const models = buildModels([{ ...mockPiAiModel(OPUS_5_5_MODEL_ID), cost }]);
+		assert.deepEqual(models.find(m => m.id === OPUS_5_5_MODEL_ID)?.cost, cost);
+	});
+
+	it("prices bridge models missing from pi-ai, including Haiku 5.5 above 100k prompt tokens", () => {
+		const models = buildModels([]);
+		for (const model of models) {
+			assert.ok(model.cost.input > 0 && model.cost.output > 0 && model.cost.cacheRead > 0 && model.cost.cacheWrite > 0, model.id);
 		}
+		const haiku = models.find(m => m.id === "claude-haiku-5-5");
+		const usage = { input: 20_000, output: 1000, cacheRead: 80_000, cacheWrite: 2000, cacheWrite1h: 1000, totalTokens: 103_000, cost: {} };
+		calculateCost(haiku, usage);
+		assert.equal(usage.cost.input, 0.01);
+		assert.equal(usage.cost.output, 0.0025);
+		assert.equal(usage.cost.cacheRead, 0.004);
+		assert.equal(usage.cost.cacheWrite, 0.001625);
 	});
 
 	it("preserves pi-ai thinkingLevelMap for per-model effort mapping", () => {
