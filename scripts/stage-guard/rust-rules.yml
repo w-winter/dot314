@@ -1,0 +1,113 @@
+id: rust-unwrap-prod
+language: rust
+message: "Avoid .unwrap() in production code; propagate errors with ? or document the invariant with .expect(\"reason\")."
+severity: error
+utils:
+  test-flag:
+    kind: identifier
+    regex: '^test$'
+    not:
+      precedes: { regex: '^=$' }
+  test-attribute:
+    kind: attribute_item
+    has:
+      kind: attribute
+      any:
+        - regex: '^(?:\w+::)*test(?:$|\s*\()'
+        - all:
+            - has: {kind: identifier, regex: '^cfg$'}
+            - has:
+                field: arguments
+                any:
+                  - has: {matches: test-flag}
+                  - all:
+                      - has: {kind: identifier, regex: '^all$'}
+                      - has:
+                          kind: token_tree
+                          has: {matches: test-flag}
+rule:
+  pattern: $EXPR.unwrap()
+  not:
+    inside:
+      stopBy: end
+      any:
+        - kind: mod_item
+        - kind: function_item
+      follows:
+        matches: test-attribute
+        stopBy:
+          not:
+            any:
+              - kind: attribute_item
+              - kind: line_comment
+              - kind: block_comment
+---
+id: rust-discarded-ok
+language: rust
+message: "Discarding a Result with .ok(); hides the failure. Handle or propagate the error explicitly."
+severity: error
+rule:
+  kind: expression_statement
+  pattern: $EXPR.ok();
+---
+id: rust-unfinished-or-debug-macro
+language: rust
+message: "Remove todo!, unimplemented!, or dbg! before staging."
+severity: error
+rule:
+  kind: macro_invocation
+  has:
+    field: macro
+    regex: '^(todo|unimplemented|dbg)$'
+---
+id: rust-empty-err-arm
+language: rust
+message: "Empty Err match arm silently discards a failure. Handle, log, or propagate the error."
+severity: error
+rule:
+  kind: match_arm
+  all:
+    - has:
+        field: pattern
+        regex: '(^|::)Err\('
+    - any:
+        - has:
+            field: value
+            kind: unit_expression
+        - has:
+            field: value
+            kind: block
+            not:
+              has:
+                stopBy: neighbor
+                not:
+                  any:
+                    - kind: line_comment
+                    - kind: block_comment
+                    - regex: '^[\{\};]$'
+---
+id: rust-undocumented-unsafe
+language: rust
+message: "Undocumented unsafe block."
+severity: hint
+rule:
+  kind: unsafe_block
+---
+id: rust-unexplained-attribute
+language: rust
+message: "Unexplained allow or expect attribute."
+severity: hint
+rule:
+  any:
+    - kind: attribute_item
+    - kind: inner_attribute_item
+  regex: '^#!?\[\s*(allow|expect)\s*\('
+---
+id: internal-comment
+language: rust
+message: "internal"
+severity: hint
+rule:
+  any:
+    - kind: line_comment
+    - kind: block_comment

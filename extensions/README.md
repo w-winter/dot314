@@ -82,6 +82,7 @@ This page lists every extension in this repository, plus extensions maintained i
 
 | Extension | Install | Description |
 |---|---|---|
+| ● [git-add-guard](git-add-guard/) | manual | Routes Pi's `git add` commands through [Stage Guard](../scripts/stage-guard/). Checks changed lines by default and stages the checked files together only if they pass. |
 | ● [protect-paths](protect-paths/) | bundle | Blocks `.git/` access, `node_modules/` writes, and Homebrew installs and upgrades. Asks before piped shell execution and deletes, except deletes of literal paths in `/tmp`. Parses Bash commands with just-bash. For `.env` protection, see [pi-guardrails](https://github.com/aliou/pi-guardrails). |
 | ● [native-mcp-approvals](native-mcp-approvals/) | bundle, [npm](https://www.npmjs.com/package/pi-native-mcp-approvals) | Asks before each native MCP call that matches the configured tool patterns, including calls from scripts. A missing or invalid [policy file](../packages/pi-native-mcp-approvals/README.md#configuration) blocks native MCP server calls. |
 

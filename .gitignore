@@ -33,13 +33,20 @@ extensions/native-mcp-approvals/config.json
 extensions/repoprompt-cli/config.json
 
 # Binaries (downloaded per-machine)
-bin/
+**/bin/*
 
 # Node/npm
 node_modules/
 package-lock.json
 bun.lock
 *.tgz
+
+# Stage Guard
+!.gitattributes
+!/bin/git
+!/bin/slop-in-diff
+!/scripts/stage-guard/package-lock.json
+/scripts/stage-guard/warning_paths.json
 
 # Build artifacts
 dist/

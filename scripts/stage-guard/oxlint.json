@@ -1,0 +1,57 @@
+{
+  "plugins": ["typescript", "jest"],
+  "categories": { "correctness": "off" },
+  "jsPlugins": [
+    { "name": "anti-slop", "specifier": "./vendor/anti-slop/src/index.ts" },
+    { "name": "sonarjs", "specifier": "eslint-plugin-sonarjs" },
+    { "name": "stage-guard", "specifier": "./stage-guard-oxlint.ts" }
+  ],
+  "rules": {
+    "complexity": "error",
+    "no-constant-condition": ["error", { "checkLoops": "allExceptWhileTrue" }],
+    "no-dupe-else-if": "error",
+    "no-empty": "error",
+    "no-unreachable": "error",
+    "preserve-caught-error": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": "allow-with-description",
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false,
+        "minimumDescriptionLength": 12
+      }
+    ],
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "jest/no-focused-tests": "error",
+    "sonarjs/cognitive-complexity": "error",
+    "stage-guard/no-focused-node-test": "error",
+    "anti-slop/no-chained-type-assertions": "error",
+    "anti-slop/no-conditional-empty-object-spread": "error",
+    "anti-slop/no-known-value-widening": "error",
+    "anti-slop/no-module-mocking": "error",
+    "anti-slop/no-object-parameters": "error",
+    "anti-slop/no-reflect-apply": "error",
+    "anti-slop/no-reflect-get": "error",
+    "anti-slop/no-runtime-typeof": [
+      "error",
+      { "allowInTypeGuards": true, "allowInParsers": true }
+    ],
+    "anti-slop/no-unknown-parameters": "error",
+    "anti-slop/no-unknown-returns": "error",
+    "anti-slop/no-unknown-type-aliases": "error",
+    "anti-slop/no-unsafe-dictionary-type": "error",
+    "anti-slop/no-widen-then-assert": "error",
+    "anti-slop/require-safety-comment-for-type-assertion": "error"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.ts", "**/*.tsx"],
+      "rules": {
+        "anti-slop/no-runtime-typeof": "off"
+      }
+    }
+  ]
+}

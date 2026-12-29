@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+real_git="${PI_STAGE_GUARD_GIT:-}"
+if [[ -z "$real_git" ]]; then
+    while IFS= read -r candidate; do
+        if [[ ! "$candidate" -ef "$0" && ! -f "${candidate%/*}/../scripts/stage-guard/cli.ts" ]]; then
+            real_git="$candidate"
+            break
+        fi
+    done < <(type -aP git)
+fi
+if [[ ! -x "$real_git" || "$real_git" -ef "$0" ]]; then
+    echo 'Stage Guard needs a Git executable outside its own bin directory.' >&2
+    exit 2
+fi
+
+if (( $# == 0 )); then exec "$real_git"; fi
+argv=("$@")
+while [[ "${1:-}" == -* ]]; do
+    case "$1" in
+        -C|-c|--git-dir|--work-tree|--namespace|--config-env)
+            if (( $# < 2 )); then exec "$real_git" "${argv[@]}"; fi
+            shift ;;
+    esac
+    shift
+done
+if [[ "${1:-}" != add && "${1:-}" != stage ]]; then
+    exec "$real_git" "${argv[@]}"
+fi
+
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+export PI_STAGE_GUARD_GIT="$real_git"
+exec node "$root/scripts/stage-guard/cli.ts" git "$(( ${#argv[@]} - $# ))" "${argv[@]}"

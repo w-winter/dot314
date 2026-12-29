@@ -1,0 +1,7 @@
+only_rules:
+  - cyclomatic_complexity
+  - force_cast
+  - force_try
+  - force_unwrapping
+  - superfluous_disable_command
+  - blanket_disable_command

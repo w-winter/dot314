@@ -1,0 +1,27 @@
+version: "2"
+run:
+  relative-path-mode: wd
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+linters:
+  default: none
+  enable:
+    - govet
+    - errcheck
+    - nilerr
+    - errorlint
+    - bodyclose
+    - staticcheck
+    - exhaustive
+    - nolintlint
+  settings:
+    errcheck:
+      check-blank: true
+    nolintlint:
+      require-specific: true
+      require-explanation: true
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling

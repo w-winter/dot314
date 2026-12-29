@@ -57,6 +57,7 @@ The [full extension reference](extensions/README.md#context-management) also cov
 
 | Extension | Install | Description |
 |---|---|---|
+| [git-add-guard](extensions/git-add-guard/) | manual | Runs [Stage Guard](scripts/stage-guard/) on changed lines before staging code. If a check fails, edits remain in the working tree |
 | [protect-paths](extensions/protect-paths/) | bundle | Blocks `.git/` access, `node_modules/` writes, and Homebrew installs. Asks before deletes and piped shell commands |
 | [native-mcp-approvals](packages/pi-native-mcp-approvals/) | bundle, [npm](https://www.npmjs.com/package/pi-native-mcp-approvals) | Per-call approval for selected MCP tools, including calls from scripts |
 

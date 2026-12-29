@@ -44,3 +44,6 @@
   - Multi-format session log viewer (`session-view`) dispatching to dedicated extractors for Pi, Claude Code, Codex, Antigravity (`agy`), and RepoPrompt `AgentSession-*.json` files
   - To investigate Codex transcripts with [Pi Interactive Subagents](https://github.com/w-winter/pi-interactive-subagents), copy [codex-session-investigator.md](../examples/agents/codex-session-investigator.md) into `~/.pi/agent/agents/`. Adjust the model and the path to `session-view` in your copy to match your setup.
   - Renders prose-only by default and supports `--include-tool-calls`, `--include-tool-results`, `--latest`, `--path`, and UUID prefix resolution
+
+- ● [`stage-guard/`](stage-guard/)
+  - Deterministic staging gate covering JavaScript, TypeScript, Python, shell, Swift, Go, and Rust before changes enter the Git index. Integrates with Pi through [git-add-guard](../extensions/git-add-guard/) or runs standalone on a worktree, the index, or a commit range.

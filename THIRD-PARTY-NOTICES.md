@@ -9,6 +9,12 @@ text. This file provides a consolidated overview.
 
 ## MIT Licensed
 
+### dmmulroy/anti-slop
+- **URL:** https://github.com/dmmulroy/anti-slop/tree/6d538555cb151d4121ed51a27db81890eacf8ae9
+- **License:** [MIT](scripts/stage-guard/vendor/anti-slop/LICENSE)
+- **Copyright:** © 2026 Dillon Mulroy
+- **Used in:** `scripts/stage-guard/vendor/anti-slop/` (◐ adapted the generic Oxlint rules, including shared scope lookup, type analysis and AST traversal. Includes the upstream tests for these rules.)
+
 ### earendil-works/pi
 - **URL:** https://github.com/earendil-works/pi
 - **License:** MIT

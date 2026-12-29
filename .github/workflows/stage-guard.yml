@@ -1,0 +1,60 @@
+name: Check Stage Guard
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: macos-15
+    env:
+      PI_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Install native analyzers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          brew install uv ruff shellcheck swiftlint ast-grep
+          uv python install 3.14
+          archive=cccc-v1.7.0-aarch64-apple-darwin.tar.gz
+          gh release download v1.7.0 -R moznion/cccc --pattern "$archive"
+          echo "babeea26b5304e41ed503b799a59924bbe90b44806bd2ad176e643159fb7213b  $archive" | shasum -a 256 -c -
+          tar xzf "$archive" cccc
+          go_lint=golangci-lint-2.16.0-darwin-arm64.tar.gz
+          gh release download v2.16.0 -R golangci/golangci-lint --pattern "$go_lint"
+          echo "8f3104e0d219eab74e020263cc3b7a19f5b8868bbf4778ccce2eaaa86bfe5bcf  $go_lint" | shasum -a 256 -c -
+          tar xzf "$go_lint" --strip-components=1 golangci-lint-2.16.0-darwin-arm64/golangci-lint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Export only the public guard and its tests
+        run: |
+          trial="$RUNNER_TEMP/stage-guard"
+          mkdir "$trial"
+          git archive --output="$RUNNER_TEMP/guard.tar" HEAD -- .gitignore .gitattributes bin scripts/stage-guard extensions/git-add-guard
+          tar xf "$RUNNER_TEMP/guard.tar" -C "$trial"
+          git init -q "$trial"
+      - name: Test the scripts and Pi integration, then stage them as new files
+        working-directory: ${{ runner.temp }}/stage-guard
+        run: |
+          npm install --ignore-scripts --no-save --prefix . @earendil-works/pi-coding-agent@1.12.0
+          npm ci --ignore-scripts --prefix scripts/stage-guard
+          cp scripts/stage-guard/warning_paths.example.json scripts/stage-guard/warning_paths.json
+          node scripts/stage-guard/cli.ts --doctor --all
+          shellcheck bin/git bin/slop-in-diff
+          npm run check --prefix scripts/stage-guard
+          node --test extensions/git-add-guard/test/index.test.ts
+          bin/git add -- .gitignore .gitattributes bin/git bin/slop-in-diff scripts/stage-guard extensions/git-add-guard
+          git diff --cached --check
+          git ls-files --error-unmatch scripts/stage-guard/cli.ts extensions/git-add-guard/index.ts

@@ -1,0 +1,18 @@
+{
+  "cognitive": [
+    {
+      "max": 15,
+      "severity": "warning"
+    },
+    {
+      "max": 25,
+      "severity": "error"
+    }
+  ],
+  "cyclomatic": [
+    {
+      "max": 20,
+      "severity": "error"
+    }
+  ]
+}
