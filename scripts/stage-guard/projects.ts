@@ -166,12 +166,14 @@ function makeProgram(project: ts.ParsedCommandLine | null, files: string[], inpu
         getCurrentDirectory: inputs.getCurrentDirectory,
         useSourceOfProjectReferenceRedirect: () => true,
     });
-    const roots = ts.getEffectiveTypeRoots(options, host) ?? [];
-    if (!options.typeRoots || options.types?.includes("node")) {
-        options.typeRoots = [...roots, join(import.meta.dirname, "node_modules/@types")];
-    }
     const names = new Set(project?.fileNames);
     for (const file of files) names.add(join(inputs.getCurrentDirectory(), file));
+    // Setting typeRoots disables TypeScript's package lookup for entries such as "vitest/globals".
+    const wantsNode = options.types ? options.types.includes("node") : !options.typeRoots;
+    if (wantsNode && !ts.resolveTypeReferenceDirective("node", undefined, options, host).resolvedTypeReferenceDirective) {
+        names.add(join(import.meta.dirname, "node_modules/@types/node/index.d.ts"));
+        options.types = options.types?.filter((name) => name !== "node");
+    }
     return ts.createProgram({
         rootNames: [...names],
         options,

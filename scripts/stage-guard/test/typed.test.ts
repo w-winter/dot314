@@ -185,6 +185,23 @@ test("a referenced project's source supplies types before declaration files are 
     assert.match(result.output, /app\/index.ts:2:.*no-unnecessary-condition/);
 });
 
+test("staging resolves package subpaths in types alongside Node declarations", (t) => {
+    const { write, stage } = fixture(t);
+    write(".gitignore", "node_modules/\n");
+    write("tsconfig.json", '{"compilerOptions":{"strict":true,"module":"NodeNext","types":["node","vitest/globals"]}}');
+    write("read.ts", 'export const label = testName() ?? "none";\nexport const cwd = process.cwd() ?? ".";\n');
+    const check = () => stage(".gitignore", "tsconfig.json", "read.ts");
+    const missing = check();
+    assert.equal(missing.code, 2, missing.output);
+    assert.match(missing.output, /TS2688.*vitest\/globals/);
+
+    write("node_modules/vitest/globals.d.ts", "declare function testName(): string;\n");
+    const installed = check();
+    assert.equal(installed.code, 1, installed.output);
+    assert.match(installed.output, /read\.ts:1:.*no-unnecessary-condition/);
+    assert.match(installed.output, /read\.ts:2:.*no-unnecessary-condition/);
+});
+
 test("ignored generated types, Node globals and dot directories retain typed coverage", (t) => {
     const { write, git, stage } = fixture(t);
     write(".gitignore", "src/gen/\n");
